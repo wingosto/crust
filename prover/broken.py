@@ -19,7 +19,7 @@ def mutate(text, rnd):
     return cut + '\n' + body
 def preprocess(q, d):
     if q.suffix == '.i': return q
-    z = Path(d) / f'{q.stem}.i'; r = subprocess.run(['gcc', '-E', '-DCRUST_NOTES', *PLAIN, '-std=gnu17', *tool.INC, '-I', str(H.parent / 'src'), str(q), '-o', str(z)], capture_output=True, text=True); return z if not r.returncode else None
+    z = Path(d) / f'{q.stem}.i'; r = subprocess.run(['gcc', '-E', '-DCRUST_NOTES', *PLAIN, '-std=gnu17', *tool.INC, '-I', str(H.parent / 'include' / 'crust'), '-I', str(H.parent / 'src'), str(q), '-o', str(z)], capture_output=True, text=True); return z if not r.returncode else None
 def said(exe, z, out):
     try: text, s = tool.checked(z, out, exe)
     except subprocess.TimeoutExpired: return 'CRASH hangs'

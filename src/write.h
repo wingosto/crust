@@ -949,6 +949,7 @@ static int take_code(struct reader *r, struct node n)
 static int is_known(const struct reader *r, int f, int name) { return f == map_get(&r->known, name); }
 static int code_(struct reader *r, int e, int with);
 /* The argument a for the parameter name: its text, and what has to be true of it first at the end of pre. e: the call. */
+static int single(struct reader *r, int e);
 static int arg_code(struct reader *r, int e, int f, int i, const struct map *m, struct ints *pre)
 {
     struct node call = nd(r, e); struct type y = ty(r, f); int name = r->kids.v[y.params + i * 2], t = r->kids.v[y.params + i * 2 + 1], a = arg(r, call, i), fname = direct(r, e), rt = real(r, t), k = ty(r, rt).k;
@@ -990,6 +991,8 @@ static int arg_code(struct reader *r, int e, int f, int i, const struct map *m, 
     if ((is_known(r, f, W_F_MEMSET) || is_known(r, f, W_F_MEMCPY) || is_known(r, f, W_F_MEMMOVE)) && !fixed && holds(r, to_of(r, from), H_RAW)) no(r, "memset over pointers");
     if (text) {
         if (!is_char(r, to_of(r, from))) no(r, "text that is not char");
+        int bare = single(r, a);
+        if (bare) { wrong(r, "", bare, " is used as text, and without a note it points to one char: write TEXT after it", 0, ""); return 0; }
         if (have_fixed && !fixed) wrong(r, "const memory for ", name, ", which may be written", 0, "");
         int p = code(r, a), l = length(r, a), c = FILL("$ has a zero at its end", p), spot = check_add(r, (struct check){.kind = K_NEEDS, .i = c, .name = name, .node = e}, "str");
         spot = number_of(r, spot);
@@ -1009,6 +1012,8 @@ static int arg_code(struct reader *r, int e, int f, int i, const struct map *m, 
     int both = pairs_of(r, E_COMMA, 0, a, c);
     for (int b = 0; b < call.n; b++) apart(r, both, arg(r, call, b));
     if (with) return out;
+    struct node many = snd(r, c); int bare = many.k == E_NUM && (many.s == W_ONE || many.s == W_ZERO) || ty(r, to).k == Y_VOID ? 0 : single(r, a);
+    if (bare) { wrong(r, "", bare, " is given to a function that needs more than one element: write COUNT(...) after it here too", 0, ""); return 0; }
     int have = length_as(r, t, a, 0), g = opt ? code(r, a) : 0, n = code(r, c);
     n = opt ? FILL("!($) || $ >= (size_t)($)", g, have, n) : FILL("$ >= (size_t)($)", have, n);
     n = need(r, n, "arg", name, e); ints_add(pre, n);
@@ -1060,10 +1065,27 @@ static int call_code(struct reader *r, int e)
     map_free(m); free(pre.v); free(out.v);
     return x;
 }
+static int single(struct reader *r, int e)      /* a parameter without COUNT or TEXT that keeps its value: it leads to one element, whatever the caller has. Its name, or 0 */
+{
+    struct node n = snd(r, e); struct fn f = r->fns.v[r->o.fn];
+    if (r->bad || n.k != E_ID || map_has(&r->o.set_ids, n.s)) return 0;
+    struct type p = ty(r, f.t); int t = scope_get(r, n.s), is = 0;
+    for (int i = 0; i < p.nparams; i += 2) is |= r->kids.v[p.params + i] == n.s;
+    if (!is || !t || f.name == W_MAIN || real_kind(r, t) != Y_PTR || real_kind(r, to_of(r, t)) == Y_VOID) return 0;
+    return noted(r, t, W_COUNT) || noted(r, t, W_TEXT) ? 0 : n.s;
+}
+static void indexed(struct reader *r, struct node n)      /* n is a[b]: without this the program would always stop there */
+{
+    int name = single(r, n.a); struct node b = snd(r, n.b);
+    if (!name || b.k == E_NUM && b.s == W_ZERO) return;
+    if (is_char(r, to_of(r, scope_get(r, name)))) wrong(r, "", name, " is used as an array, and without a note it points to one char: write TEXT or COUNT(...) after it", 0, "");
+    else wrong(r, "", name, " is used as an array, and without a note it points to one element: write COUNT(...) after it", 0, "");
+}
 static int at_code(struct reader *r, int e)
 {
     struct node n = nd(r, e), c = snd(r, n.a);
     if (r->w.bare) { int a = code(r, n.a), b = code(r, n.b); return FILL("$[$]", a, b); }
+    indexed(r, n);
     int t = typ(r, n.a);
     if (r->bad) return 0;
     struct type a = ty(r, real(r, t));
@@ -1113,7 +1135,7 @@ static int member_code(struct reader *r, int e)
 static int address(struct reader *r, int x, int with)
 {
     struct node n = nd(r, x);
-    if (n.k == E_AT) { apart(r, n.a, n.b); int a = code(r, n.a), i = code(r, n.b), l = length(r, n.a), q = ck(r, i, l, 1, "amp", 0, x); return FILL("(($) + $)", a, q); }
+    if (n.k == E_AT) { indexed(r, n); apart(r, n.a, n.b); int a = code(r, n.a), i = code(r, n.b), l = length(r, n.a), q = ck(r, i, l, 1, "amp", 0, x); return FILL("(($) + $)", a, q); }
     struct node b = n;
     while (b.k == E_MEM) b = snd(r, b.a);
     if (b.k != E_ID && b.k != E_AT) no(r, "the address of something temporary");

@@ -168,7 +168,12 @@ static void look_over(struct driver *d, struct jobs *l, int i)      /* what GCC 
 {
     struct text a = {0}, cmd = {0}, cmd2 = {0}; int path = d->files.v[i];
     if (ends(str(d, path), ".i")) return;
-    put(&a, "-E\n-DCRUST_NOTES\n"); PUT_TABLE(&a, PLAIN); put_flags(d, &a, 1, 1); one_arg(&a, str(d, path)); put_out(d, &a, i, ".i");
+    put(&a, "-E\n-DCRUST_NOTES\n"); PUT_TABLE(&a, PLAIN); put_flags(d, &a, 1, 1);
+    struct text own = {0};            /* headers that only crust sees, after the user's folders and before the system's */
+    put(&own, str(d, d->include)); put(&own, "/crust"); text_add(&own, 0);
+    put(&a, "-I\n"); one_arg(&a, own.v);
+    free(own.v);
+    one_arg(&a, str(d, path)); put_out(d, &a, i, ".i");
     command(d, &cmd, "gcc", &a, i, "_e");
     push_job(l, cmd);
     a.n = 0;

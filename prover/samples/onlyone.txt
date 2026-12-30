@@ -1,0 +1,5 @@
+onlyone.c:5: a is used as an array, and without a note it points to one element: write COUNT(...) after it  [index_it]
+onlyone.c:6: a is used as an array, and without a note it points to one element: write COUNT(...) after it  [address]
+onlyone.c:7: s is used as an array, and without a note it points to one char: write TEXT or COUNT(...) after it  [chars]
+onlyone.c:8: s is used as text, and without a note it points to one char: write TEXT after it  [text]
+onlyone.c:9: a is given to a function that needs more than one element: write COUNT(...) after it here too  [more]

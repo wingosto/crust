@@ -43,6 +43,10 @@ W = {
 'where': ({'a.c': N + 'int main(int argc, char **argv) {\n int a[2] = {0};\n return a[argc];\n}'}, 'a.c --check', ['checked when it runs: a.c:6: index out of bounds, or a null pointer [main]', 'SAFE: 0 of 1 accesses need no check, 1 are checked when it runs'], None),
 'quote_name': ({'a.c': N + '#line 1 "x\\"y.c"\nint main(int argc, char **argv) { int a[2] = {0}; return a[argc]; }'}, 'a.c --check', ['SAFE'], None),
 'unused_header': ({'a.c': N + '#include "h.h"\nint main(void) { return one(1); }', 'h.h': 'static inline int one(int k) { return k - k; } static int bad(int *p) { p--; return *p; }\n'}, 'a.c -o p.exe', ['h.h:1: '], None),
+'assert': ({'a.c': '#include <assert.h>\n' + N + 'int half(int k) { assert(k % 2 == 0 && "100% even"); return k / 2; } int main(void) { int *p OWNED = malloc(4); assert(p); *p = 8; printf("%d\\n", half(*p)); free(p); return 0; }'}, 'a.c -o p.exe', ['SAFE'], '4'),
+'assert_off': ({'a.c': '#include <assert.h>\n' + N + 'int main(void) { assert(1 == 2); printf("on\\n"); return 0; }'}, 'a.c -o p.exe -DNDEBUG', ['SAFE'], 'on'),
+'no_count': ({'a.c': N + 'int last(int *a, int n) { return a[n - 1]; } int main(void) { int a[2] = {1, 2}; return last(a, 2); }'}, 'a.c -o p.exe', ['a is used as an array', 'write COUNT(...) after it'], None),
+'no_text': ({'a.c': N + '#include <string.h>\nint size(const char *s) { return (int)strlen(s); } int main(void) { return size("abc"); }'}, 'a.c -o p.exe', ['s is used as text', 'write TEXT after it'], None),
 'macros': ({'a.c': N + '#define fail_1() ((void)0)\nint main(int argc, char **argv) { int a[2] = {0}; return a[argc + 5]; }'}, 'a.c -o p.exe', ['1 are checked'], ''),
 }
 def run(job):
