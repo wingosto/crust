@@ -7,7 +7,7 @@
 #define DEEP 4
 #define JOBS 64
 typedef struct { unsigned t[JOBS]; } clock_;
-extern int guard_has(void *);
+extern int guard_has(void *); extern void guard_thread(void);
 #define LOCKS 6
 #define SLOTS (1u << 18)
 struct step { unsigned region; unsigned long long job; };
@@ -22,7 +22,7 @@ static struct slot table[SLOTS]; static struct region regions[256]; static unsig
 static void bad(uintptr_t p, const char *how) { fprintf(stderr, "RACE at %p: %s\n", (void *)p, how); fflush(stderr); END_NOW(78); }
 static struct who *me(void) {
     if (!ready) return 0;
-    if (!mine) { mine = pages(sizeof *mine); if (!mine) END_NOW(79); my_stack(&mine->low, &mine->high); }
+    if (!mine) { mine = pages(sizeof *mine); if (!mine) END_NOW(79); my_stack(&mine->low, &mine->high); guard_thread(); }
     return mine;
 }
 __attribute__((constructor)) static void first(void) { ready = 1; }

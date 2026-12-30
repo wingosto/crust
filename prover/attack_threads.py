@@ -61,6 +61,10 @@ if __name__=='__main__':
     T=tempfile.TemporaryDirectory(); g=[str(Path(T.name)/f'{n}.o') for n in ('guard','race')]; N=int(os.environ.get('ATTACKERS','8')); O=H/'holes'; O.mkdir(exist_ok=True)
     for n,o in zip(('guard','race'),g): subprocess.run(['gcc','-O2','-w','-DRACE','-c',str(H/f'{n}.c'),'-o',o],check=True)
     with ProcessPoolExecutor(N) as ex: S=list(ex.map(K.prepare,[s for _,s in programs()]))
+    import tests3 as C                                        # a full stack in a thread is a clean stop, and has to be seen as one
+    start(S,g); deep=K.prepare(C.A.HEAD+'void end_of_help_(void);\n'+C.m('struct dj js[4] = {0}; parallel(dw, js, 4);','struct dj { int x; }; void down(struct dj *j, int n) { int a[64] = {0}; a[n & 63] = n; j->x += a[one(3)]; down(j, n + 1); j->x += a[one(5)]; } void dw(struct dj *j) { down(j, 0); }'))
+    with tempfile.TemporaryDirectory() as d: w=one(Path(d)/'t.c',Path(d),deep,random.Random(1))
+    if w not in (('ok',) if os.name=='nt' else ('stopped',)): raise SystemExit(f'a full stack in a thread is seen as: {w or "refused"}')
     with ProcessPoolExecutor(N,initializer=start,initargs=(S,g)) as ex: X=list(ex.map(work,[(seed*1000+i,sec,weak) for i in range(N)]))
     all_={}
     for x in X:
