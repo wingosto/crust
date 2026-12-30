@@ -30,3 +30,16 @@ char *__wrap_strdup(const char *s) { size_t n = strlen(s) + 1; char *p = __wrap_
 #define __wrap_size __wrap_malloc_usable_size
 #endif
 size_t __wrap_size(void *p) { TAKE_BIG(); int i = find(p); GIVE_BIG(); if (i < 0) bad("size of something that is not there"); return a[i].n; }
+#ifndef _WIN32
+/* Both end a program in the same way here: a full stack, which is a clean stop, and memory that is not its own. The address tells which. */
+#include <signal.h>
+#include <stdlib.h>
+static uintptr_t low; static char other[65536];
+static void say(const char *m) { if (write(2, m, strlen(m))) {} }
+static void fault(int s, siginfo_t *i, void *x) { uintptr_t p = (uintptr_t)i->si_addr; (void)s; (void)x; if (p >= low - (1 << 21) && p < low + (1 << 21)) { say("stopped: the stack is full\n"); END_NOW(80); }
+    char t[] = "HOLE touched 0000000000000000\n"; for (int k = 28; k > 12; k--, p >>= 4) t[k] = "0123456789abcdef"[p & 15]; say(t); END_NOW(77); }
+__attribute__((constructor)) static void watch(void) {
+    uintptr_t high; my_stack(&low, &high); stack_t o = {0}; o.ss_sp = other; o.ss_size = sizeof other; sigaltstack(&o, 0);
+    struct sigaction a; memset(&a, 0, sizeof a); a.sa_sigaction = fault; a.sa_flags = SA_SIGINFO | SA_ONSTACK; sigaction(SIGSEGV, &a, 0); sigaction(SIGBUS, &a, 0);
+}
+#endif

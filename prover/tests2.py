@@ -357,6 +357,11 @@ S={
 'taken':m('struct str a[1] = {0}; a[0] = dup("x"); struct str b = TAKE(a[0]); free(b.s); return a[0].s[0];'),
 }
 A.PLAIN|={'ot_write','own_decl_lib','case_outside','case_after','func_type','func_from_int'}
+if sys.platform!='win32':
+    del S['iob']                                              # a function that only Windows has
+    G['streams']=(m('FILE *f = argc > 5 ? stdin : stdout; fputs("a", f); fprintf(stdout, "%d", errno); fflush(stdout); say(stdout);','void say(FILE *f) { fputs("b\\n", f); }'),'a0b')
+    R.update({'stream_set':m('stdout = 0;'),'stream_free':m('free(stdout);'),'stream_close':m('fclose(stdout);'),'stream_address':m('FILE **p = &stdout; *p = 0;'),'stream_local':m('FILE *stdout = 0; fputs("x", stdout);'),'stream_number':m('int stdin = 5; return stdin;'),'stream_member':m('return stdin->_flags;')})
+    A.PLAIN|={'stream_set','stream_address','stream_member'}|({'attr_section','attr_alias'} if sys.platform=='darwin' else set())
 if __name__=='__main__':
     J=[('good',n,s,w) for n,(s,w) in G.items()]+[('refuse',n,s,0) for n,s in R.items()]+[('stop',n,s,0) for n,s in S.items()]
     J=[(*j[:2],A.HEAD.split('#include "notes.h"')[1]*0+j[2],j[3]) for j in J if not sys.argv[1:] or j[1] in sys.argv[1:]]

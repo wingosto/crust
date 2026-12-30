@@ -16,6 +16,8 @@ STORE = {'static', 'extern', 'typedef', 'register', 'inline', '__inline', '__inl
 QUAL = {'const', 'restrict', '__restrict', '__restrict__'}
 
 LIB, FORMAT = {}, {}
+# Not on Windows, where the header makes calls of them: globals of the C library. Nobody may change them, so here they are functions.
+STREAMS = {} if sys.platform == 'win32' else {p + n + q: f'__crust_{n}__' for n in ('stdin', 'stdout', 'stderr') for p, q in (('', ''), ('__', 'p'))}
 PLAIN = ['-U_FORTIFY_SOURCE', '-D_FORTIFY_SOURCE=0', '-D__NO_CTYPE']      # the functions themselves, not what headers make of them
 LIBRARY = '''
 typedef unsigned long long size_t;
@@ -37,7 +39,8 @@ FILE *__acrt_iob_func(unsigned i __with__(i <= 2)) __from__(0); int fflush(FILE 
 int fgetc(FILE *f); int getc(FILE *f); int ungetc(int c, FILE *f); int fputc(int c, FILE *f); int putc(int c, FILE *f); int fputs(const char *s __text__, FILE *f); void perror(const char *s __text__);
 char *fgets(char *s __count__(n), int n __with__(n > 0), FILE *f) __from__(s) __opt__ __text__;
 size_t fread(void *p __count__(z * n), size_t z, size_t n __with__(z == 0 || n <= 18446744073709551615ull / (z + !z)), FILE *f); size_t fwrite(const void *p __count__(z * n), size_t z, size_t n __with__(z == 0 || n <= 18446744073709551615ull / (z + !z)), FILE *f);
-int *_errno(void) __from__(0); int *__errno_location(void) __from__(0);
+int *_errno(void) __from__(0); int *__errno_location(void) __from__(0); int *__error(void) __from__(0);
+FILE *__crust_stdin__(void) __from__(0); FILE *__crust_stdout__(void) __from__(0); FILE *__crust_stderr__(void) __from__(0);
 int isalpha(int c __with__(c >= -1 && c <= 255)); int isdigit(int c __with__(c >= -1 && c <= 255)); int isalnum(int c __with__(c >= -1 && c <= 255)); int isspace(int c __with__(c >= -1 && c <= 255)); int isupper(int c __with__(c >= -1 && c <= 255)); int islower(int c __with__(c >= -1 && c <= 255)); int ispunct(int c __with__(c >= -1 && c <= 255)); int isprint(int c __with__(c >= -1 && c <= 255)); int isxdigit(int c __with__(c >= -1 && c <= 255)); int iscntrl(int c __with__(c >= -1 && c <= 255)); int isgraph(int c __with__(c >= -1 && c <= 255)); int toupper(int c __with__(c >= -1 && c <= 255)); int tolower(int c __with__(c >= -1 && c <= 255));
 int rand(void); void srand(unsigned s); int abs(int x); long labs(long x); long long llabs(long long x); time_t time(time_t *t __opt__); clock_t clock(void); int system(const char *s __text__);
 double sqrt(double x); double sin(double x); double cos(double x); double tan(double x); double asin(double x); double acos(double x); double atan(double x); double atan2(double y, double x); double exp(double x); double log(double x); double log2(double x); double log10(double x); double pow(double x, double y); double floor(double x); double ceil(double x); double round(double x); double trunc(double x); double fabs(double x); double fmod(double x, double y); double hypot(double x, double y); double fmin(double x, double y); double fmax(double x, double y); double cbrt(double x);
@@ -237,7 +240,7 @@ class Unit:
                 return '', T('ptr', T('fn', text='function pointer'))
             self.take(); self.take('*'); const = False
             while self.v in QUAL: const |= self.take() == 'const'
-            name = self.take() if self.t[self.i].k == 'id' else ''; dims = []
+            name = self.named() if self.t[self.i].k == 'id' else ''; dims = []
             if not name and need: self.no('expected a name')
             while self.got('['): dims.append(None if self.v == ']' else self.cond()); self.take(']')
             self.take(')')
@@ -250,7 +253,7 @@ class Unit:
             else: self.no('a declaration that is not understood')
             for d in reversed(dims): t = T('arr', t, n=d)
             return name, t
-        name = self.take() if self.t[self.i].k == 'id' and self.v not in NOTE and self.v != '__attribute__' else ''
+        name = self.named() if self.t[self.i].k == 'id' and self.v not in NOTE and self.v != '__attribute__' else ''
         if not name and need: self.no('expected a name')
         if self.v == '(':
             ps = self.params(); self.attributes()
@@ -262,6 +265,10 @@ class Unit:
         n = self.notes(); self.attributes()
         if n: self.threaded |= 'guarded' in n; base = T(base.kind, base.to, base.text, base.const, base.n, base.params, {**base.notes, **n} if 'atomic' in base.notes else n)
         return name, base
+    def named(self):
+        k = self.t[self.i]
+        if RUN and k.v in STREAMS and not k.sys: self.no(f'{k.v} is a name of the C library')
+        return self.take()
     def params(self):
         self.take('('); ps = []
         if self.v == 'void' and self.peek() == ')': self.take()
@@ -379,6 +386,7 @@ class Unit:
             while self.t[self.i].k == 'str': v += ' ' + self.take()
             return ('str', v)
         if k.k in ('num', 'chr'): return (k.k, self.take())
+        if RUN and k.k == 'id' and k.v in STREAMS: return ('call', ('id', STREAMS[self.take()]), [])
         if k.k == 'id' and not self.is_type(): return ('id', self.take())
         self.no(f'not understood: {k.v!r}')
     def post(self, e):
@@ -2189,6 +2197,15 @@ HEAD = '''#define __count__(...)
 #define __unsafe__
 #define __text__
 #define __into__(...)
+#ifdef __APPLE__
+#define __crust_stdin__() __stdinp
+#define __crust_stdout__() __stdoutp
+#define __crust_stderr__() __stderrp
+#else
+#define __crust_stdin__() stdin
+#define __crust_stdout__() stdout
+#define __crust_stderr__() stderr
+#endif
 #define ASSUME_(c) ({ if (!(c)) __builtin_unreachable(); (void)0; })
 #define PASTE_(a, k) a##k
 #ifdef CRUST

@@ -179,7 +179,7 @@ def run(job):
         if not built: return False,kind,n,o[0][:200] if o else last
         r=subprocess.run([exe],capture_output=True,text=True,timeout=20,cwd=d,stdin=subprocess.DEVNULL)
         if kind=='good': return r.returncode==0 and r.stdout.strip().replace('\r','')==want,kind,n,f'{r.stdout.strip()!r} {r.stderr.strip()} {last}'
-        return r.returncode!=0 and (r.stderr.startswith('stopped: ') or r.returncode&0xffffffff in (0xC000001D,0xC00000FD) or r.returncode in (-4,-5,-11,-10)),kind,n,f'{r.returncode} {r.stderr.strip()} {last}'      # or the trap of a bad _Bool or float, or a full stack
+        return r.returncode!=0 and (r.stderr.startswith('stopped: ') or r.returncode&0xffffffff in (0xC000001D,0xC00000FD) or r.returncode in ((-10,-11) if n=='deep' else (-4,-5))),kind,n,f'{r.returncode} {r.stderr.strip()} {last}'      # or the trap of a bad _Bool or float, or a full stack
 if __name__=='__main__':
     J=[('good',n,s,w) for n,(s,w) in G.items()]+[('refuse',n,s,0) for n,s in R.items()]+[('stop',n,s,0) for n,s in S.items()]
     J=[j for j in J if not sys.argv[1:] or j[1] in sys.argv[1:]]
