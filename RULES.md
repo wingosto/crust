@@ -175,6 +175,7 @@ push(&l, 5);
 
 `pthread_create` and `CreateThread` (use `parallel()`), `goto` backwards, arrays of pointers that change, borrowed pointers in globals, arrays whose size is not
 constant, structs with a flexible array at the end, unions without `WHEN`, `qsort` and other functions that take `void *`,
+a struct with pointers as one value in the list of an array or a global (`struct s a[1] = {b};`: write its members out, or use `a[0] = b;`),
 functions with `...` of your own, `setjmp`, assembly, and structures with two owners (a doubly linked list, a graph with
 pointers: use indexes, as in Rust). There is no `Rc`, and no generics: that stays C.
 

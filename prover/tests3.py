@@ -351,6 +351,21 @@ RT={
 }
 A.PLAIN|={'ut_order','ut_void'}
 G.update(GT); R.update(RT); S['ut_index']=c('int t[2] = {0}; lock(&s->m); wait_until(&s->more, &s->m, t[one(7)]); unlock(&s->m);')
+# A whole struct as one value of a list: what its pointers lead to has to be seen. And parameters that no thread rule allows.
+NP='struct np { int *x; }; struct ns { int *p COUNT(n); int n; }; struct no { struct ns in; int k; }; static int two[2] = {3, 4}; '
+SUM='long t = 0; for (int i = 0; i < %s.n; i++) t += %s.p[i]; printf("%%ld\\n", t);'
+HEAPS='int *p OWNED OPT = malloc(sizeof *p); if (!p) return 1; *p = 7; %s free(p); printf("%%d\\n", *a[0].x);'
+G|={'whole_list':(m(SUM%('g','g'),NP+'static struct ns g = {two, 2};'),'7'),'whole_nested':(m(SUM%('g.in','g.in'),NP+'static struct no g = {{two, 2}, 1};'),'7'),'whole_after':(m('struct np b = {two + 1}; struct np a[1] = {{two}}; a[0] = b; printf("%d\\n", *a[0].x);',NP),'4')}
+S|={'whole_length':m(SUM%('g','g'),NP+'static struct ns g = {two, 500000};')}
+R|={'whole_global':m(SUM%('g','g'),NP+'static struct ns g = (struct ns){two, 500000};'),
+'whole_global_nested':m(SUM%('g.in','g.in'),NP+'static struct no g = {(struct ns){two, 500000}, 1};'),
+'whole_global_array':m(SUM%('g[1]','g[1]'),NP+'static struct ns g[2] = {{two, 2}, (struct ns){two, 500000}};'),
+'whole_static':m('static const struct np g = (const struct np){two}; printf("%d\\n", *g.x);',NP),
+'whole_local':m(HEAPS%'struct np a[1] = {(struct np){p}};',NP),
+'whole_copy':m(HEAPS%'struct np b = {p}; struct np a[1] = {b};',NP),
+'one_value':m('int *q = (int *){two}; printf("%d\\n", *q);',NP),'one_value_given':m('struct np b = {two}; b = (struct np){(int *){two}}; printf("%d\\n", *b.x);',NP),'one_value_call':m('int (*f)(int) = (int (*)(int)){one}; printf("%d\\n", f(1));'),
+'atomic_param':m('',"int fa(_Atomic int a) { return a; }"),
+'shared_param':m('',"int fs(struct sh a) { return a.limit; }")}
 if __name__=='__main__':
     J=[('good',n,s,w) for n,(s,w) in G.items()]+[('refuse',n,s,0) for n,s in R.items()]+[('stop',n,s,0) for n,s in S.items()]
     J=[j for j in J if not sys.argv[1:] or j[1] in sys.argv[1:]]

@@ -729,7 +729,8 @@ static void lasting(struct reader *r, int t, int e)
 {
     struct node v = nd(r, e); struct leafs ls = {0}; int q = real(r, t), k = ty(r, q).k;
     if (v.k != E_INIT) {
-        if (k != Y_PTR || noted(r, q, W_TEXT) && static_text(r, e)) return;
+        if (k != Y_PTR) { no(r, "a struct with pointers as one value: write its members out, { {...} }, or put it in afterwards"); return; }      /* nobody would look at what its pointers lead to */
+        if (noted(r, q, W_TEXT) && static_text(r, e)) return;
         struct node x = snd(r, e), b = x.k == E_UN && x.s == W_AND ? snd(r, x.a) : x;
         while (!r->bad && (b.k == E_AT || b.k == E_MEM) && kind_at(r, b.a) != Y_PTR) b = snd(r, b.a);
         if (r->bad || null(r, e) || x.k == E_STR || b.k == E_ID && map_has(&r->globals, b.s) && real_kind(r, map_get(&r->globals, b.s)) != Y_PTR) return;
@@ -747,7 +748,7 @@ static void lasting(struct reader *r, int t, int e)
         ls.n = 0;
     }
     leaves(r, t, v, at, &ls, 0);
-    for (size_t i = 0; i < ls.n && !r->bad; i++) if (real_kind(r, ls.v[i].t) == Y_PTR) lasting(r, ls.v[i].t, ls.v[i].e);
+    for (size_t i = 0; i < ls.n && !r->bad; i++) lasting(r, ls.v[i].t, ls.v[i].e);
     free(ls.v);
     r->deep--;
 }
@@ -799,12 +800,13 @@ static int constant(const struct reader *r, int e, unsigned long long most) { if
 static int chopped(struct reader *r, int op) { const char *s = say(r, op); size_t n = strlen(s); return part_of(r, op, 0, n ? n - 1 : 0); }      /* += without its = */
 static int no_lock(struct reader *r, int e) { struct node n = snd(r, e); if (n.k != E_UN || n.s != W_AND) return 1; int t = typ(r, n.a); return r->bad || real_kind(r, t) != Y_STRUCT || real_text(r, t) != W_MUTEX; }
 static int addr_code(struct reader *r, int e) { return place_code(r, snd(r, e).a); }      /* e is &x: x */
+static int parallel_code(struct reader *r, int e);
 static int thread_code(struct reader *r, int f, int e)
 {
     struct node n = nd(r, e);
     if (f == W_TIME_MS) { if (n.n) no(r, "time_ms() takes nothing"); return intern(r, "par_time_()"); }
     if (!n.n) { no(r, "wrong number of arguments"); return 0; }
-    if (f == W_PARALLEL) { no(r, "parallel() is for a later part"); return 0; }
+    if (f == W_PARALLEL) return parallel_code(r, e);
     struct node a = snd(r, arg(r, n, 0)); int says = no_lines(r, f);
     if (a.k != E_UN || a.s != W_AND) { wrong(r, "", says, "() needs the address of something", 0, ""); return 0; }
     int x = strip(r, a.a), t = 0, p = 0;
@@ -1137,6 +1139,7 @@ static int literal_code(struct reader *r, struct node n)
     int raw = holds(r, n.t, H_RAW);
     if (raw && real_kind(r, n.t) == Y_ARR) { no(r, "an array of pointers made in an expression"); return 0; }
     if (!raw) { int s = spelled(r, n.t, W_NONE), l = list_code(r, n); return FILL("(($)$)", s, l); }
+    if (real_kind(r, n.t) != Y_STRUCT && real_kind(r, n.t) != Y_UNION) { no(r, "{ } around one value"); return 0; }
     struct hoisted h = lift(r, n); int c = struct_type(r, n.t), s = spelled_as(r, c, "v_"); struct node v = nd(r, h.e); int l = list_code(r, v), f = fits(r, c, v, 0);
     return FILL("({ $ $ = $; $ v_; })", h.pre, s, l, f);
 }
@@ -1621,6 +1624,7 @@ static int function_code(struct reader *r, int f)
     int out = 0;
     if (!r->bad) {
         struct text t = {0}; int to = r->t.v[x.brace].at;
+        for (size_t i = (size_t)r->w.sent; i < r->w.parallels.n; i++) put(&t, say(r, r->w.parallels.v[i]));
         for (int i = x.start; i < to; i++) text_add(&t, r->text.v[i]);
         put(&t, "{ ");
         for (size_t i = 0; i < later.n; i++) { int q = later.v[i]; ints_add(&first, q); }
@@ -1636,4 +1640,5 @@ static void writer_free(struct writer w)
 {
     map_free(w.steady); map_free(w.single); map_free(w.tables); map_free(w.copy); map_free(w.own); map_free(w.from); map_free(w.temps); map_free(w.moved); map_free(w.hard); map_free(w.regrown);
     free(w.log.v); free(w.cache.v); free(w.ours.v); free(w.starts.v); free(w.asked.v);
+    map_free(w.race); map_free(w.workers); free(w.calls.v); free(w.parallels.v);
 }

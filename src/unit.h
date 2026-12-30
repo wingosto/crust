@@ -73,10 +73,7 @@ static int one_function(struct reader *r, int f)      /* the function number f a
     r->i = r->fns.v[f].brace; scope_clear(r);
     body_code(r, f);
     if (r->bad) return 0;
-    begin_fn(r, f);
-    int c = function_code(r, f);
-    if (!r->bad) owners(r, f);
-    return r->bad ? 0 : c;
+    return checked(r, f);
 }
 static int after_mutex(struct reader *r)      /* where the mutex is defined: what lock() and the others do comes right after it. 0: nowhere */
 {
@@ -197,6 +194,9 @@ static int convert(struct reader *r, const struct text *run, struct text *out, s
     }
     if (r->o.touch.p.n) for (size_t i = 0; i < r->o.loose.p.n; i++) again |= !map_has(&r->o.touch, r->o.loose.p.v[i].k);
     if (!again) {
+        size_t from = errors->n; int file = r->mine.p.n ? short_of(r, r->mine.p.v[0].k) : W_NONE;
+        shape(r, errors);
+        for (size_t i = from; i < errors->n; i++) { int e = line_of(r, "", file, ": ", errors->v[i], ""); errors->v[i] = e; }
         if (r->vec.p.n) vectors(r, &done, errors);
         if (!errors->n) join_up(r, &l, run, out);
     }

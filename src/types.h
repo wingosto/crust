@@ -289,7 +289,7 @@ static int typ_(struct reader *r, int e)
         if (t) return t;
         if (map_has(&r->consts, n.s)) return r->t_int;
         if (g >= 0) return g;
-        if (f >= 0) { map_set(&r->used, n.s, 1); return type_new(r, (struct type){.k = Y_FUNC, .to = r->fns.v[f].t}); }
+        if (f >= 0) { if (!r->bad) map_set(&r->used, n.s, 1); return type_new(r, (struct type){.k = Y_FUNC, .to = r->fns.v[f].t}); }
         no_name(r, "unknown name ", n.s);
         return 0;
     }
@@ -517,7 +517,7 @@ static int callee(struct reader *r, int e)
         return fn_of(r, from, type_new(r, q), 0, 0);
     }
     if (own < 0) { here(r); put(&r->msg, "nothing is known of "); put(&r->msg, word(&r->names, f)); put(&r->msg, "()"); stop(r); return 0; }
-    map_set(&r->used, f, 1);
+    if (!r->bad) map_set(&r->used, f, 1);
     int t = r->fns.v[own].t;
     for (int i = 0; i < ty(r, t).nparams; i += 2) if (r->kids.v[ty(r, t).params + i] == W_DOTS) { here(r); put(&r->msg, word(&r->names, f)); put(&r->msg, "() takes any number of arguments"); stop(r); return 0; }
     return t;

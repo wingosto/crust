@@ -58,8 +58,8 @@ GitHub runs them on Windows, Linux (x86-64 and ARM) and macOS (ARM) after every 
 |---|---|
 | Reading C | done: `src/base.h`, `words.h`, `read.h`, `parse.h` |
 | Ownership, and the C with checks | done: `src/types.h` works out what every expression is, `src/owners.h` who owns and borrows what, `src/write.h` writes out the C with its checks, `src/unit.h` puts the whole file together |
-| Threads | next |
-| Solver | |
+| Threads | done: `src/threads.h`: what threads may share, which mutex is locked where, and `parallel()` |
+| Solver | next |
 | The command | |
 
 `python prover/same_read.py 60 1` builds the new part with crust and compares it with the Python version, on all tests and on programs broken at random.

@@ -4,6 +4,7 @@
 #include "types.h"
 #include "owners.h"
 #include "write.h"
+#include "threads.h"
 #include "unit.h"
 static void show_node(const struct reader *r, int e); static void show_type(const struct reader *r, int t);
 static void show_word(const struct reader *r, int id) { fputs(say(r, id), stdout); }
@@ -199,47 +200,48 @@ static void show_owners(struct reader *r, int after)
     m = map_copy(&r->o.borrows); printf("borrows"); show_sorted(r, m);
 }
 /* ---- each function as it is written out, and what was asked on the way */
-static int has_word(const struct reader *r, struct fn f, int w) { for (int i = f.brace; r->t.v[i].at < f.end && r->t.v[i].k != T_END; i++) if (r->t.v[i].v == w) return 1; return 0; }
+static void show_threads(const struct reader *r)
+{
+    for (size_t i = 0; i < r->w.race.p.n; i++) if (r->w.race.p.v[i].k >= 0) { printf("race "); show_word(r, r->w.race.p.v[i].k); putchar(' '); show_word(r, r->w.race.p.v[i].v); putchar('\n'); }
+    for (size_t i = 0; i < r->w.workers.p.n; i++) { printf("worker "); show_word(r, r->w.workers.p.v[i].k); putchar(' '); show_word(r, r->w.workers.p.v[i].v); putchar('\n'); }
+    for (size_t i = 0; i + 1 < r->w.calls.n; i += 2) { printf("const call "); show_word(r, r->w.calls.v[i]); putchar(' '); show_word(r, r->w.calls.v[i + 1]); putchar('\n'); }
+}
 static void show_code(struct reader *r, int after)
 {
     if (r->bad) { printf("REFUSED "); show_word(r, r->why); putchar('\n'); return; }
     touching(r);
     for (size_t i = 0; i < r->fns.n; i++) {
         struct fn f = r->fns.v[i];
-        if (!f.body || r->t.v[f.brace].sys || r->t.v[f.tok].line <= after || has_word(r, f, W_PARALLEL)) continue;
+        if (!f.body || r->t.v[f.brace].sys || r->t.v[f.tok].line <= after) continue;
         r->bad = 0; r->dead = 0; r->deep = 0; r->tmp.n = 0; r->i = f.brace;
         printf("code "); show_word(r, f.name); putchar('\n');
         size_t from = r->w.log.n; int s = body_code(r, (int)i);
         if (failed(r, f.brace)) continue;
-        begin_fn(r, (int)i);
-        s = function_code(r, (int)i);
-        if (!r->bad) owners(r, (int)i);
+        s = checked(r, (int)i);
         if (!failed(r, f.brace)) show_word(r, s);
         for (size_t k = from; k < r->w.log.n; k++) { struct check c = r->w.log.v[k]; printf("? %d ", (int)k + 1); show_word(r, c.file); printf(":%d %d ", c.line, c.kind); show_word(r, c.i); printf(" | "); show_word(r, c.n); printf(" | "); show_word(r, c.key); putchar(' '); show_word(r, c.name); putchar(' '); show_node(r, c.node); putchar('\n'); }
     }
     for (size_t i = 0; i < r->w.starts.n; i++) { printf("start "); show_word(r, r->w.starts.v[i]); putchar('\n'); }
     printf("ours"); for (size_t i = 0; i < r->w.ours.n; i++) printf(" %d", r->w.ours.v[i]);
     struct map a = map_copy(&r->w.hard), b = map_copy(&r->w.regrown), c = map_copy(&r->used);
-    printf("\nhard"); show_sorted(r, a); printf("regrown"); show_sorted(r, b); printf("used"); show_sorted(r, c);
+    printf("\nhard"); show_sorted(r, a); printf("regrown"); show_sorted(r, b); printf("used"); show_sorted(r, c); show_threads(r);
 }
 /* ---- the whole file */
 static void show_file(const struct text *x, const struct text *run)
 {
     struct map touch = {0}; int how = AGAIN;
     while (how == AGAIN) {
-        struct reader r = {0}; struct text out = {0}; struct ints errors = {0}; int later = 0;
+        struct reader r = {0}; struct text out = {0}; struct ints errors = {0};
         begin(&r); r.o.touch = map_copy(&touch);
         put_n(&r.text, x->v, x->n);
         split(&r, x); promises(&r); top(&r);
-        for (size_t i = 0; i < r.t.n; i++) later |= r.t.v[i].v == W_PARALLEL;
-        how = later ? REFUSED : convert(&r, run, &out, &errors);
-        if (later) printf("parallel() is for a later part\n");
-        else if (how == AGAIN) { map_free(touch); touch = map_copy(&r.o.touch); for (size_t i = 0; i < r.o.loose.p.n; i++) if (r.o.loose.p.v[i].k >= 0) map_set(&touch, r.o.loose.p.v[i].k, 1); }
+        how = convert(&r, run, &out, &errors);
+        if (how == AGAIN) { map_free(touch); touch = map_copy(&r.o.touch); for (size_t i = 0; i < r.o.loose.p.n; i++) if (r.o.loose.p.v[i].k >= 0) map_set(&touch, r.o.loose.p.v[i].k, 1); }
         else {
             for (size_t i = 0; i < errors.n; i++) { printf("ERROR "); show_word(&r, errors.v[i]); putchar('\n'); }
             for (size_t i = 0; i < out.n; i++) putchar(out.v[i]);
             struct map a = map_copy(&r.o.touch), b = map_copy(&r.used);
-            printf("\ntouch"); show_sorted(&r, a); printf("used"); show_sorted(&r, b);
+            printf("\ntouch"); show_sorted(&r, a); printf("used"); show_sorted(&r, b); show_threads(&r);
         }
         free(out.v); free(errors.v); owners_clear(&r); reader_free(r);
     }

@@ -55,6 +55,7 @@ struct writer {
     struct checks log; struct onces cache;
     struct map steady, single, tables, copy, own, from, temps, moved, hard, regrown;      /* own, from: the struct and the member that a variable points into. temps: the call that a temporary comes from */
     struct ints ours, starts, asked;  /* asked: the questions before a loop without checks */
+    struct map race, workers; struct ints calls, parallels; int sent;      /* race: what a function does that no thread may do. workers: what parallel() runs, and where. calls: who, whom, who, whom... parallels: the functions that parallel() needs, before the one it is in; the first `sent` are written */
     int on, stable, bare, inside, regrows, loop, h, file, line, fixed;      /* loop: its variable, while the copy without checks is written */
 };
 struct reader {

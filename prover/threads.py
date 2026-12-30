@@ -110,12 +110,13 @@ class Locks:
         for x in u.walk(body):
             if x[0] == 'un' and x[1] == '&' and u.strip(x[2])[0] == 'id': s.moved.add(u.strip(x[2])[1])
             if x[0] == 'call' and u.strip(x[1]) == ('id', '__take__'): s.moved |= {u.strip(a)[1] for a in x[2] if u.strip(a)[0] == 'id'}
+    def no(s, why): raise Wrong(why)
+    def params(s, u, f):
         for n, t in f['t'].params:
             if atomic(u, t) or any(under(u, t)): s.no(f'{n}: _Atomic numbers live in a struct or a global')
             if u.real(t).kind == 'struct' and shares(u, t): s.no(f'{n}: a struct that threads share cannot be copied: use a pointer')
             for v in t.notes.values():
                 if isinstance(v, tuple): s.mention(u.names(v) - {q for q, _ in f['t'].params})
-    def no(s, why): raise Wrong(why)
     def loose(s, v):
         u = s.u; ns = u.names(v); params = {n for n, _ in s.f['t'].params}
         for n in sorted(ns):
@@ -123,11 +124,12 @@ class Locks:
             if any(x[0] == 'mem' and x[2] == n for x in s.parts(v)) and any(n in ms and (noted(u, ms[n], 'guarded') or atomic(u, ms[n])) for ms in u.structs.values()): return n
     def parts(s, v): return (x for x in s.u.walk(('expr', 0, v)))
     def mention(s, ns):
-        for n in ns:
+        for n in sorted(ns):
             if n in s.u.globals and not alone(s.u, n): s.race = s.race or f'uses {n}, which another thread may change: make it const, _Atomic or GUARDED'
     def run(s):
         s.u.scope = [dict(s.f['t'].params)]; s.w = (s.f['file'], s.f['tok'].line); s.out, s.next = [], []
         try:
+            s.params(s.u, s.f)
             for t in [s.f['t'], *(t for _, t in s.f['t'].params), *(t for x in s.u.walk(s.f['ast']) if x[0] == 'decl' for _, t, _ in x[2])]:
                 for k, v in t.notes.items():                       # asked when it is called, and nobody knows what is locked then
                     if k not in ('from', 'into') and isinstance(v, tuple) and s.loose(v): s.no(f'a note depends on {s.loose(v)}, which other threads may change')

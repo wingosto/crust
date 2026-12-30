@@ -1184,6 +1184,7 @@ class Unit:
             if self.real(e[1]).kind == 'arr' and self.holds(e[1], 'raw'): self.no('an array of pointers made in an expression')
             if self.holds(e[1], 'raw') and not RUN and self.holds(e[1], 'ptr'): self.no('a struct with pointers may only be made where it is stored')
             if RUN and self.holds(e[1], 'raw'):
+                if self.real(e[1]).kind not in ('struct', 'union'): self.no('{ } around one value')
                 pre, v = self.lift(e[2]); c = T(self.real(e[1]).kind, None, e[1].text) if e[1].kind != 'named' else T('named', text=e[1].text)
                 return f'({{ {pre} {self.show(c, "v_")} = {self.ginit(v)}; {self.fits(c, v)} v_; }})'
             return f'(({self.show(e[1])}){self.ginit(e[2])})'
@@ -1310,13 +1311,14 @@ class Unit:
         while q.kind == 'arr': q = self.real(q.to) if self.real(q.to).kind == 'arr' else q.to; 
         if t.kind == 'arr' and q.kind == 'ptr' and not q.notes and self.size1(q.to) and v[0] == 'init' and all(self.static_text(x) for _, _, _, x in list(self.leaves(t, v[1], ('id', 'v_')))): q.notes = {'text': 1}      # a table of "..."
         if v[0] != 'init':
-            if t.kind == 'ptr' and not ('text' in t.notes and self.static_text(v)):
+            if t.kind != 'ptr': self.no('a struct with pointers as one value: write its members out, { {...} }, or put it in afterwards')      # nobody would look at what its pointers lead to
+            if not ('text' in t.notes and self.static_text(v)):
                 x = self.strip(v); b = self.strip(x[2]) if x[:2] == ('un', '&') else x
                 while b[0] in ('at', 'mem') and self.real(self.typ(b[1])).kind != 'ptr': b = self.strip(b[1])
                 if not (self.null(v) or x[0] == 'str' or b[0] == 'id' and b[1] in self.globals and (self.real(self.globals[b[1]]).kind != 'ptr')): self.no('a global that points to something that may end')
             return
         for _, q, _, x in list(self.leaves(t, v[1], ('id', 'v_'))):
-            if self.real(q).kind == 'ptr': self.lasting(q, x)
+            self.lasting(q, x)
     def constant(self, e, most):
         """A written number that is no 0, and not above most. What else is constant GCC sees by itself, and drops the check."""
         e = self.strip(e); v = self.fold(e) if e[0] == 'num' else None; return v is not None and 0 < v <= most
