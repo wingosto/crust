@@ -24,7 +24,7 @@ def said(exe, z, out):
     try: text, s = tool.checked(z, out, exe)
     except subprocess.TimeoutExpired: return 'CRASH hangs'
     return s if s.startswith('CRASH') else s + (text or '')
-def errors(s): return sorted(re.sub(r'(has no source here|is not made in any file given).*', r'\1', l[6:]) for l in s.split('\nNOT SAFE')[0].split('\n') if l.startswith('ERROR '))
+def errors(s): return sorted(re.sub(r'^C:\\dir\\|(has no source here|is not made in any file given).*', lambda m: m[1] or '', l[6:]) for l in s.split('\nNOT SAFE')[0].split('\n') if l.startswith('ERROR '))
 if __name__ == '__main__':
     T0 = time.time(); exe = tool.ready(); write = sys.argv[1:] == ['-w']; sec = float(sys.argv[1]) if len(sys.argv) > 1 and not write else 40; seed = int(sys.argv[2]) if len(sys.argv) > 2 else 1; bad = 0
     with tempfile.TemporaryDirectory() as d, ThreadPoolExecutor(os.cpu_count() or 4) as ex:

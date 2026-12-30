@@ -223,6 +223,14 @@ static int ours(const struct text *run, const char *s COUNT(n), size_t n)      /
     for (size_t i = 1; i + n < run->n; i++) if (run->v[i] == 'p' && !is_word(run->v[i + n]) && !is_word(run->v[i - 1]) && !memcmp(&run->v[i], s, n)) return 1;
     return 0;
 }
+#ifdef __APPLE__
+static int label(const char *s COUNT(n), size_t n)      /* ltmp0, ltmp1...: the assembler's own. A function has a _ in front here */
+{
+    if (n < 5 || s[0] != 'l' || s[1] != 't' || s[2] != 'm' || s[3] != 'p') return 0;
+    for (size_t i = 4; i < n; i++) if (s[i] < '0' || s[i] > '9') return 0;
+    return 1;
+}
+#endif
 static void compiled(struct driver *d, int i, struct reader *r, const struct text *run)      /* GCC's own list of functions: none may be missing here */
 {
     struct text x = {0}; int p = temp_path(d, i, "_nm.out"), locks = map_has(&r->structs, W_MUTEX);
@@ -235,6 +243,7 @@ static void compiled(struct driver *d, int i, struct reader *r, const struct tex
         if (k > at && k + 3 < end && x.v[k] == ' ' && (x.v[k + 1] == 't' || x.v[k + 1] == 'T') && x.v[k + 2] == ' ') {
             size_t from = k + 3;
 #ifdef __APPLE__
+            if (x.v[k + 1] == 't' && label(&x.v[from], end - from)) { at = end + 1; continue; }
             if (x.v[from] == '_') from++;
 #endif
             size_t j = from;
