@@ -109,6 +109,7 @@ static int real(struct reader *r, int t)
     if (!r->types.v[t].twin) { struct type y = r->types.v[t]; y.fixed = 1; y.twin = 0; int q = type_new(r, y); r->types.v[t].twin = q; }
     return r->types.v[t].twin;
 }
+static int real_text(struct reader *r, int t) { int q = real(r, t); return r->types.v[q].text; }
 static int real_kind(struct reader *r, int t) { int q = real(r, t); return r->types.v[q].k; }
 
 /* ---- whole numbers, exact as long as they fit in 64 bits */
@@ -624,7 +625,7 @@ static void system_(struct reader *r)      /* skips one thing of a system header
         if (w.v[0] == W_ATOMIC && w.n > 2 && known) {
             int text;
             if (flags_of(w.v[1]) & BASE) { t.n = 0; for (size_t i = 1; i + 1 < w.n; i++) { if (i > 1) put(&t, " "); put(&t, word(&r->names, w.v[i])); } text = name_of(&r->names, &t); }
-            else text = r->types.v[real(r, map_get(&r->typedefs, w.v[1]))].text;
+            else text = real_text(r, map_get(&r->typedefs, w.v[1]));
             map_set(&r->typedefs, last, with_note(r, plain(r, Y_INT, text), W_ATOM, 0));
         } else if (base) map_set(&r->typedefs, last, plain(r, Y_INT, name_of(&r->names, &t)));
         else if (w.n == 2 && map_has(&r->typedefs, w.v[0])) map_set(&r->typedefs, last, map_get(&r->typedefs, w.v[0]));
@@ -726,7 +727,7 @@ static void fact(struct reader *r, int sum)      /* SUM_IN(type, member, e, c, z
     if (sum) { want(r, W_COMMA); s.z = cond(r); }
     want(r, W_RPAR);
     if (r->bad) return;
-    s.text = r->types.v[real(r, t)].text;
+    s.text = real_text(r, t);
     size_t n = sum ? r->sums.n : r->facts.n;
     for (size_t i = 0; i < n; i++) {
         struct sum o = sum ? r->sums.v[i] : r->facts.v[i];
@@ -781,4 +782,5 @@ static void reader_free(struct reader r)
     map_free(r.typedefs); map_free(r.structs); map_free(r.fn); map_free(r.consts); map_free(r.globals); map_free(r.enums); map_free(r.enumt); map_free(r.inside); map_free(r.outside);
     map_free(r.mine_static); map_free(r.hasinit); map_free(r.values); map_free(r.mine); map_free(r.vec);
     free(r.shapes.v); free(r.fns.v); free(r.nums.v); free(r.sums.v); free(r.facts.v); free(r.odd.v); free(r.skipped.v);
+    map_free(r.lib); map_free(r.known); map_free(r.used); free(r.scope.v); free(r.blocks.v);
 }

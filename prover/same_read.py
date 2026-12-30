@@ -1,12 +1,12 @@
 """Whether src/ (crust in crust) reads C exactly as the Python version does: every test program, and programs broken at random.
     python same_read.py [seconds] [seed]"""
-import os, random, subprocess, sys, tempfile, time
+import hashlib, os, random, re, subprocess, sys, tempfile, time
 os.environ['CRUST_RUN'] = '1'
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 H = Path(__file__).parent; sys.path.insert(0, str(H)); INC = ['-I', str(H.parent / 'include')]
 import strict2 as S
-SETS = ('const ', 'inside ', 'outside ', 'static ', 'hasinit ', 'vec ')
+SETS = ('lib ', 'known ', 'const ', 'inside ', 'outside ', 'static ', 'hasinit ', 'vec ')
 def node(e):
     if e is None: return '-'
     k = e[0]
@@ -34,10 +34,17 @@ def stmt(s):
 def typ(t):
     if t is None: return '-'
     return f"<{t.kind}{' const' if t.const else ''} '{t.text}' {node(t.n)} ({' '.join(f'{n}:{typ(q)}' for n, q in t.params or [])}) {{{' '.join(k if v is True or v == 1 else f'{k}={node(v)}' for k, v in t.notes.items())}}} {typ(t.to)}>"
+WORDS_OF = {}
+def fresh(path):
+    """A file split into words, not read yet. Words do not change, so both comparisons use the same ones."""
+    if path in WORDS_OF: u = S.Unit(''); u.text, u.t, odd, u.mine, vec = WORDS_OF.pop(path); u.odd, u.vec = list(odd), set(vec); return u
+    WORDS_OF.clear(); u = S.Unit(Path(path).read_bytes().decode('latin-1')); WORDS_OF[path] = u.text, u.t, list(u.odd), u.mine, set(u.vec); return u
 def dump(path):
-    text = Path(path).read_bytes().decode('latin-1'); out = []; p = out.append; sys.setrecursionlimit(4000)
-    u = S.Unit(text)
-    for k in u.t: p(f"t {k.k[0]} {k.at} {k.end} {k.line} {int(k.sys)} {k.file} {k.v}")
+    out = []; p = out.append; sys.setrecursionlimit(4000)
+    u = fresh(path)
+    skip = shared(path)
+    for k in u.t:
+        if not (skip and k.sys): p(f"t {k.k[0]} {k.at} {k.end} {k.line} {int(k.sys)} {k.file} {k.v}")
     try: u.top(); why = None
     except S.Refuse as e: why = str(e)
     except (IndexError, RecursionError, KeyError, ValueError): why = '?'
@@ -56,25 +63,80 @@ def dump(path):
         except S.Refuse as e: p(f'body {n} REFUSED {e}')
         except (IndexError, RecursionError, KeyError, ValueError): p(f'body {n} REFUSED ?')
     p(f'threaded {int(u.threaded)} anon {u.anon}'); return out
+def bits(u, t): return ''.join(str(int(bool(u.holds(t, w)))) for w in ('ptr', 'owned', 'mine', 'lent', 'raw')) + str(int(bool(u.muts(t)))) + str(int(bool(u.size1(t))))
+def shared(path):
+    """How many lines all tests of a set start with: what is in there is compared once."""
+    m = re.match(r'(tests\d?)_.*_(\d+)$', Path(path).stem); return HEADS[m[1]] if m and int(m[2]) else 0
+import tests as A_, tests2 as B_; HEADS = {'tests': B_.A.HEAD.count('\n'), 'tests2': B_.A.HEAD.count('\n'), 'tests3': B_.A.HEAD.count('\n')}
+LIBS = []
+def types(path):
+    """What each expression is: its type, what it calls, names and changes."""
+    out = []; p = out.append; sys.setrecursionlimit(4000); lib = S.library(); u = fresh(path)
+    try: u.top(); why = None
+    except S.Refuse as e: why = str(e)
+    except (IndexError, RecursionError, KeyError, ValueError): why = '?'
+    if why == '?': return ['REFUSED ?']
+    if not LIBS: LIBS[:] = [f'lib {n} {typ(t)}' for n, t in lib.items()] + [f'known {n} {typ(t)}' for n, t in S.Unit.KNOWN.items()]
+    out += LIBS; after = shared(path)
+    if why: return out + [f'REFUSED {why}']
+    u.used = set(); u.scope = [{}]
+    def line(k, f):
+        try: p(k + f()); return True
+        except S.Refuse as e: p(f'{k}!{e}')
+        except (IndexError, RecursionError, KeyError, ValueError, TypeError, AttributeError): p(f'{k}!?')
+    def fits(t, e): u.match(t, e); return 'ok'
+    def look(e):
+        p('E ' + node(e))
+        if line('t ', lambda: typ(u.typ(e))): line('h ', lambda: str(int(bits(u, u.typ(e)), 2)) if e[0] != 'init' else '')
+        line('p ', lambda: str(int(bool(u.null(e))) * 2 + int(bool(u.pure(e))))); line('n', lambda: ''.join(' ' + x for x in sorted(u.names(e)))); line('c', lambda: ''.join(' ' + x for x in sorted(u.changed(e))))
+        if e[0] == 'call': line('f ', lambda: typ(u.callee(e)))
+        if e[0] == 'set': line('m ', lambda: fits(u.typ(e[2]), e[3]))
+    def all_(e):
+        for x in u.walk(('expr', 0, e)):
+            if x[0] != 'expr' or len(x) != 3 or x[1] != 0: look(x)
+    def probe(s):
+        if s is None: return
+        k = s[0]
+        if k in ('block', 'for'): u.scope.append({})
+        if k == 'block':
+            for x in s[2]: probe(x)
+        elif k == 'decl':
+            for n, t, e in s[2]:
+                if e is not None: all_(e); line('m ', lambda: fits(t, e))
+                u.scope[-1][n] = t
+        elif k == 'if': all_(s[2]); probe(s[3]); probe(s[4])
+        elif k in ('while', 'switch', 'do'): all_(s[2]); probe(s[3])
+        elif k == 'for': probe(s[2]); [all_(x) for x in s[3:5] if x is not None]; probe(s[5])
+        elif k in ('case', 'return', 'expr') and s[2] is not None: all_(s[2])
+        if k in ('block', 'for'): u.scope.pop()
+    for n, f in u.fns.items():
+        if not f['body'] or u.t[f['brace']].sys or f['tok'].line <= after: continue
+        if not line(f'body {n} ', lambda: stmt(u.ast(n))): continue
+        u.i = f['brace']; u.scope = [dict(f['t'].params)]; probe(u.asts[n])
+    line('used', lambda: ''.join(' ' + x for x in sorted(u.used))); return out
 def clean(lines): return [l for l in lines if not l.startswith(SETS)] + sorted(l for l in lines if l.startswith(SETS))
-def compare(path, c):
+def compare(path, c, dump=dump):
     """None, or the first difference"""
     a, b = clean('\n'.join(dump(path)).split('\n')), clean(c.split('\n'))
     for x, y in zip(a + ['(end)'], b + ['(end)']):
         if x == y: continue
+        if x.endswith('!?') and y.startswith(x[:-1]): continue
         if x.endswith('REFUSED ?') and y.startswith(x[:-1]): 
-            if x == 'REFUSED ?': return None
+            if x == 'REFUSED ?' or dump is types: return None
             continue
         i = next((i for i in range(min(len(x), len(y))) if x[i] != y[i]), min(len(x), len(y))); i = max(0, i - 60); return f'Python: {x[i:i + 200]}\n     C: {y[i:i + 200]}'
     return None if len(a) == len(b) else f'{len(a)} lines in Python, {len(b)} in C'
 def many(job):
     exe, paths = job
-    r = subprocess.run([exe, *paths], capture_output=True, timeout=60)
-    c = r.stdout.decode('latin-1').replace('\r\n', '\n').split('\n=====\n'); bad = []
-    if r.returncode or len(c) != len(paths) + 1: return [(paths[min(len(c) - 1, len(paths) - 1)], f'the C version stopped: {r.returncode} {r.stderr[-300:]}')]
-    for q, x in zip(paths, c):
-        d = compare(q, x)
-        if d: bad.append((q, d))
+    bad = []; cs = []
+    for flag in [], ['-t']:
+        r = subprocess.run([exe, *flag, *[x for p in paths for x in ('-after', str(shared(p)), p)]], capture_output=True, timeout=60)
+        c = r.stdout.decode('latin-1').replace('\r\n', '\n').split('\n=====\n'); cs.append(c)
+        if r.returncode or len(c) != len(paths) + 1: return [(paths[min(len(c) - 1, len(paths) - 1)], f'the C version stopped: {r.returncode} {r.stderr[-300:]}')]
+    for i, q in enumerate(paths):
+        for c, f in zip(cs, (dump, types)):
+            d = compare(q, c[i], f)
+            if d: bad.append((q, d)); break
     return bad
 SAMPLES = ['''
 enum e { A, B = 5, C, D = -3, E, F = sizeof(int), G, H = 1 << 4 | 3, I = 0x10u * 2 - 7, J = 010, K, L_ = 'a', M, N = B + C, O = 1 + -2, P = 0b101, Q = -(3) - 4, R = 5 % 2, S };
@@ -109,6 +171,27 @@ int other(void) { return 1; }
 typedef unsigned int u32; typedef u32 u32b; typedef struct foo { int x; } foo_t; typedef int (*cb)(int); typedef _Atomic u32 au32; typedef _Atomic unsigned long aul; typedef struct foo bar[2]; extern int sysf(int x); static inline int sysg(int x) { int y = x; return y; } struct after_fn { int (*f)(int); }; int sysarr[] = { 1, 2 }; enum { SYS_ }; typedef u32b *pu; __extension__ typedef long long ll; __extension__ int ex(void);
 # 9 "t.c" 2
 int use(u32 a, u32b b, foo_t *c, cb d, au32 e, aul f, bar g, ll h, pu i) { return a + 0x1.8p+3 - .5e-3f - 1.e+5 - 1..2 ... 3; } int *restrict rp, *__restrict rq; $ int dollar; int \\ back; "loose" ; 'c' ; int last
+''', '''
+typedef unsigned long long size_t; struct own { char *a __owned__ __opt__; const char *t __text__; struct own *next __owned__ __opt__; }; struct low { int *p; const struct own *c; struct low *up; }; struct plain { int a, b[4]; char c; const int *q; }; union raw { int a; char *b; }; union tagged { int a __when__(1); char *b __when__(2); }; struct uses { union raw r; }; struct uses2 { union tagged t; int k; };
+typedef int (*cmp)(const int *a __count__(n), int n); typedef int (*cmp2)(const int *a, int n); int one(const int *x __count__(m), int m) { return x[0] + m; } int two(const int *x, int n) { return n; } int three(int *x __count__(n), int n) { return n; } int four(const int *x __count__(n + 1), int n) { return n; } int six(const int *m __count__(x), int x) { return x; } int seven(const int *n __count__(m), int m) __gives__(it > 0) { return m; } int dots(int a, ...) { return a; } int away(int x);
+int fits(int k, cmp f, cmp2 g) { cmp h = one; cmp i = two; cmp j = three; cmp l = four; cmp m = six; cmp o = seven; cmp2 p = two; h = k ? one : six; h = k ? one : two; h = 0; h = k; h = f; h = g; k = one; f = &one; f = *one; f = (cmp)0; f = away; return f(&k, 1) + (*g)(&k, 1) + h(0, 1) + (k ? f : h)(&k, 1) + dots(1, 2) + away(1) + nothing(1) + k(1); }
+int sides(int k, int *a, const int *b, void *v, const void *w, char *s, int **pp, const int **qq, struct own *o, const struct own *u, int (*r3)[3], int (*r4)[4]) { int x[3]; const int y[2] = { 1, 2 }; k ? a : b; k ? b : a; k ? a : v; k ? v : b; k ? a : w; k ? a : s; k ? a : 0; k ? 0 : b; k ? (void *)0 : a; k ? x : y; k ? y : x; k ? x : 0; k ? pp : qq; k ? pp : pp; k ? o : u; k ? "ab" : ""; k ? k : 1; k ? a : k; k ? k : a; k ? r3 : r4; k ? r3 : r3; k ? one : two; k ? one : 0; k ? (k ? a : b) : a; return 0; }
+int deep(const struct plain *p, struct plain *q, const struct own *o, struct own *w, struct low *l, struct uses *us, struct uses2 *ut, const struct low *cl, struct plain v) { p->a; p->b; p->b[1]; p->q; p->c; q->b; o->a; o->a[0]; o->next; o->next->a; o->next->next->t; w->a; w->next->a[2]; l->p; l->c->a; l->up->up->p; cl->p; cl->up; cl->up->p[0]; us->r; us->r.a; ut->t; ut->t.b; v.b[0]; v.none; p->none.x; k.a; (*p).b; (&v)->b; (&p->a)[0]; &p->b; &p->b[2]; *w; *o; &w; *&w; p.a; v->a; w[1].a; 1[p]; return p->a; }
+int numbers(int k, int *a, int *b, unsigned long z, char c, double d) { a - b; a + 1; a - 1; 1 + a; k - a; a < b; a && b; a == 0; !a; !k; ~k; -c; +d; -a; *a; &a; &*a; *&a; &k; *k; k[a]; a[k]; k[k]; (k, a); (a, k); (char)k; (int *)a; (void *)a; sizeof k; sizeof(int); 'a'; 1.5; "a"; a++; ++a; k++; a += 1; a = b; k *= 2; (((k))); -1 + !z; one; &one; *one; **one; sizeof(a[0]); (struct plain){ 1 }; (int[2]){ 1, 2 }; return a[0]; }
+int texts(void) { ""; "abc"; "a\\n"; "\\0"; "\\01"; "\\012"; "\\0123"; "\\1234\\567"; "\\08"; "\\x4"; "\\x41"; "\\x41g"; "\\xabcdef"; "\\\\"; "\\\\\\\\n"; "\\""; "a" "b"; "a\\"" "\\1" "2"; "\\?\\a"; L"wide"; "x" L"y"; "\\x"; return 0; }
+''', '''
+typedef unsigned long long size_t; extern int printf(const char *f, ...); extern int scanf(const char *f, ...); extern int snprintf(char *d, size_t n, const char *f, ...); extern int sscanf(const char *s, const char *f, ...); struct file; extern int fprintf(struct file *f, const char *s, ...); extern int puts(const char *s); extern size_t strlen(const char *s);
+int prints(int k, char *s, char *b __count__(8), long long l) { printf("x"); printf("%d", k); printf("%d %s\\n", k, s); printf("%o %x %X %u %i %c", k, k, k, k, k, k); printf("%%"); printf("%5d%-5d%+d% d%05d%#x", k, k, k, k, k, k); printf("%*d", k, k); printf("%.*s", k, s); printf("%*.*f", k, k, 1.0); printf("%.3s%8.2f", s, 1.0); printf("%lld%llu%ld%zu%hhd%hd%jd%td%I64d", l, l, l, l, k, k, l, l, l); printf("%f%g%e%E%G%lf", 1.0, 1.0, 1.0, 1.0, 1.0, 1.0); printf("%p", s); printf("%ls", s); printf("%n", &k); printf("%Lf", 1.0); printf("%hf", 1.0); printf("%lle", 1.0);
+  printf("%"); printf("%5"); printf("%."); printf("%l"); printf("%ll"); printf("%5 d"); printf("%y"); printf(s); printf(s, k); printf("a" "%d" "b%s", k, s); printf("%" "d", k); printf(("%d"), k); printf(k ? "%d" : "%s", k); snprintf(b, 8, "%d", k); snprintf(b, 8, s); snprintf(b, 8); fprintf(0, "%d", k); fprintf(0, s); fprintf("%d", k); printf(); puts(s); puts(); strlen(s); return 0; }
+int scans(int k, char *s, char *b __count__(8), long long *l, float *f, double *d) { scanf("%d", &k); scanf("%7s", b); scanf("%s", b); scanf("%7[a-z]", b); scanf("%[a]", b); scanf("%7[]a]", b); scanf("%7[^]a]%d", b, &k); scanf("%7[^]", b); scanf("%7[]", b); scanf("%7[^\\n]", b); scanf("%7[a", b); scanf("%c", b); scanf("%3c", b); scanf("%*d%d", &k); scanf("%*s"); scanf("%*5d"); scanf("%*[a-z]%d", &k); scanf("%lld%llu%hhd%hd%ld%zu%jd%td", l, l, b, b, &k, l, l, l); scanf("%u%x%X%o%i", &k, &k, &k, &k, &k);
+  scanf("%f%lf%e%g%lg", f, d, f, f, d); scanf("%7ls", b); scanf("%lc", b); scanf("%lf%Lf", d, d); scanf("%hf", f); scanf("%llf", d); scanf("%5"); scanf("%"); scanf("%%%d", &k); scanf("%0s", b); scanf("%99999999999999999999s", b); scanf("%p", b); scanf("%n", &k); sscanf(s, "%d", &k); sscanf(s, "%s", b); sscanf(s, s); sscanf(s); scanf("%*"); scanf("%*5"); scanf("%*l"); scanf("%l"); scanf("%I64d", l); return 0; }
+int makes(int n, char *s) { char *p = malloc(n); int *q = calloc(n, sizeof *q); realloc(p, n * 2); free(p); memcpy(p, s, n); memmove(p, s, n); memset(p, 0, n); memcmp(p, s, n); strcmp(p, s); abort(); exit(1); getchar(); putchar(1); __builtin_ctz(n); fopen(s, s); fclose(0); time(0); clock(); getenv(s); atoi(s); memchr(s, 0, n); memchr_(s, 0, n); strchr(s, 1); qsort(q, n, 4, 0); __take__(p); __take__(); __take__(n); return 0; }
+int moves(int n, char *p, char **pp, struct z { char *q; int n; } *s) { char *a = p; int c; p++; ++p; p += 2; p--; p -= 1; p++, a++; n++; n += 1; a = p++; (p)++; *p++; s->q++; pp[0]++; for (a = p; *a; a++) n++; for (; n; p += n, n--) { } while (n) p++; do a++; while (n); if (n) p++; else a++; switch (n) { case 1: p++; } { int p = 1; p++; } { char *n = a; n++; n += 1; } { char *c = a; c++; } return p[0]; }
+int does(int n, int *a, struct y { int *v __count__(len); int len; int **w; } *s, int (*f)(int x)) { a[n]; s->v[n]; s->v; s->w[n][1]; a[n] = 1; s->v[1] = 2; s->len++; *a = 1; *a++; n = f(n); f(n); s->w[0][0] = n = 3; (n)++; (a[0])--; --s->len; n ? n = 1 : 2; strlen("a"); strlen("a") + n; n == strlen((char *)a); (a + 1)[n]; f(n)[a]; &s->v[s->len - 1]; sizeof(n++); (int[2]){ n++, 1 }; n = 1, a = 0; !n; -n; return n; }
+''', '''
+extern int puts(int s); static unsigned strlen(const char *s) { return *s ? 1 : 0; } static void *malloc(int n) { return 0; } int printf(int a) { return a; } int abort; int same_as(int one(int a), int two(int b)) { return strlen("a") + printf(1); } int own_names(int free, int n) { free(n); malloc(n); puts("a"); puts(1); abort(); abort; strlen; malloc; n = strlen("a"); fprintf(0, "%d", n); return printf("%d"); }
+''', '''
+typedef unsigned long long size_t; typedef int (*op)(int a); typedef int (*rop)(int a) __unsafe__; int risky(int a) __unsafe__ { return a; } int calm(int a) { return a; } static int still(int a) { return a; } int uses(int k, _Atomic int *n, int **p, _Atomic size_t *z) { op a = risky; op b = calm; op c = still; a = k ? risky : calm; a = k ? still : risky; int e = 0; __atomic_compare_exchange_n(n, &e, 1, 0, 5, 5); __atomic_compare_exchange_n(&n[0], &e, 1, 0, 5, 5); __atomic_compare_exchange_n(&z[0], &e, 1, 0, 5, 5); __atomic_fetch_add(&z[0], 1, 5); __atomic_fetch_add(&n[0], 1, 5); __atomic_fetch_sub(z, 1); __atomic_fetch_sub(&z[0], 1); rop q = risky; q = calm; q = k ? risky : risky; __atomic_exchange_n(p, 0, 5); __atomic_exchange_n(&p[0], 0, 5); __atomic_exchange_n(&z[0], 1, 5); __atomic_exchange_n(&k, 1, 5); __atomic_exchange_n(&none, 1, 5); __atomic_fetch_or(); __lock__(n); __time_ms__(); __wait_until__(n, n, 3); __parallel__(uses, n, 2); (&z[0])[0]; return 0; }
 ''']
 WORDS = '( ) [ ] { } , ; : . ... -> ? = += - * & && || == < << ! ~ ++ -- 0 1 010 0x1Fu 1.5e+3 \'a\' "s" "\\"" L"x" if else while for do switch case default break continue goto return sizeof struct union enum const static extern typedef int char void unsigned _Atomic _Noreturn volatile restrict x p s v list f __count__ __owned__ __opt__ __from__ __text__ __guarded__ __sum__ __fact__ __attribute__ __asm__ _Static_assert stdin || && | ^ & == != < > <= >= << >> + - * / % += -= <<= >>= -- ! ~ do int struct } ; ; ; { { ( ) 7 \\ @ $ é'.split()
 SMALL = '# 1 "/usr/include/x.h" 1 3\ntypedef unsigned long long size_t; typedef long long ptrdiff_t; typedef struct file_ { int x; } FILE; extern _Noreturn void exit(int); extern void *malloc(size_t n);\ntypedef _Atomic size_t atomic_size_t; __extension__ typedef long long wide; static inline int sys(int x) { return x; }\n# 1 "t.c" 2\n'
@@ -159,22 +242,25 @@ def hidden(d, rnd):
 def prepare(job):
     n, src, d = job
     if isinstance(src, bytes): z = Path(d) / f'{n}.i'; z.write_bytes(SMALL.encode() + src); return str(z)
-    q = src if isinstance(src, Path) else Path(d) / f'{n}.c'
-    if q is not src: q.write_text(src, encoding='utf-8')
+    q = src if isinstance(src, Path) else None; text = q.read_bytes() if q else src.encode()
+    k = Path(tempfile.gettempdir()) / 'crust_same_read' / hashlib.sha1(KEY[bool(q)] + n.encode() + text).hexdigest()[:20]; z = k / f'{n}.i'      # the preprocessor is slow: what it said is kept, by content
+    if z.exists(): return str(z)
+    k.mkdir(parents=True, exist_ok=True)
+    if not q: q = k / f'{n}.c'; q.write_bytes(text)
     r = subprocess.run(['gcc', '-E', '-DCRUST_NOTES', *S.PLAIN, *INC, str(q)], capture_output=True)
     if r.returncode: return None
-    z = Path(d) / f'{n}.i'; z.write_bytes(r.stdout.replace(b'\r\n', b'\n')); return str(z)
+    y = k / f'{os.getpid()}.tmp'; y.write_bytes(r.stdout.replace(b'\r\n', b'\n')); os.replace(y, z); return str(z)
+KEY = [str(S.PLAIN).encode() + b''.join(q.read_bytes() for z in w for q in sorted((H.parent / z).glob('*.h'))) for w in (['include'], ['include', 'src'])]
 if __name__ == '__main__':
     sec = float(sys.argv[1]) if len(sys.argv) > 1 else 40; seed = int(sys.argv[2]) if len(sys.argv) > 2 else 1; t0 = time.time()
-    with tempfile.TemporaryDirectory() as d, ProcessPoolExecutor(10) as ex:
-        exe = build(d)
-        with ThreadPoolExecutor(10) as th: ps = [p for p in th.map(prepare, [(n, s, d) for n, s in sources().items()]) if p]
+    with tempfile.TemporaryDirectory() as d, ProcessPoolExecutor(14) as ex:
+        with ThreadPoolExecutor(12) as th: b = th.submit(build, d); ps = [p for p in th.map(prepare, [(n, s, d) for n, s in sources().items()]) if p]; t1 = time.time() - t0; exe = b.result(); print(f'ready to compare after {t1:.0f} s, built after {time.time() - t0:.0f} s')
         ps = hidden(d, random.Random(seed)) + ps
         bad = [x for r in ex.map(many, [(exe, ps[i:i + 10]) for i in range(0, len(ps), 10)]) for x in r]
         print(f'{len(ps) - len(bad)} of {len(ps)} programs read the same, {time.time() - t0:.0f} s')
         for q, w in bad[:8]: print('DIFFERENT', Path(q).name, w)
         if not bad and sec:
-            rs = list(ex.map(attack, [(exe, ps, seed * 1000 + k, time.time() + sec) for k in range(10)])); wrong = [b for _, z in rs for b in z]
+            rs = list(ex.map(attack, [(exe, ps, seed * 1000 + k, time.time() + sec) for k in range(14)])); wrong = [b for _, z in rs for b in z]
             print(f'{sum(n for n, _ in rs)} broken programs, {len(wrong)} read differently')
             for k, (src, w) in enumerate(wrong[:6]): Path(tempfile.gettempdir(), f'diff{k}.i').write_bytes(src); print('DIFFERENT', f'diff{k}.i', w)
             bad = wrong

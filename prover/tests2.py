@@ -15,7 +15,15 @@ void add(struct vec *a, struct str x) { if (a->n == a->cap) { size_t n = a->n, c
 void drop(struct vec *a) { for (size_t i = 0; i < a->n; i++) { struct str x = TAKE(a->v[i]); free(x.s); } free(a->v); *a = (struct vec){0, 0, 0}; }
 void keep(struct view *v, const char *p COUNT(n) INTO(v), size_t n) { *v = (struct view){p, n}; }
 '''
+LATER='''static int psh(struct list *l, int x) { push(l, x); return 1; } static int look(const int *p COUNT(1), int k) { return p[0] + k; } static int look2(int k, const int *p COUNT(1)) { return p[0] + k; } static const int *head(const struct list *l) FROM(l) COUNT(1) { if (!l->cap) abort(); return l->v; } static struct list gl; static int pshg(int x) { return psh(&gl, x); } struct lent { const int *p COUNT(1); int k; };'''
 G={
+'while_used_first':(m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; int k = psh(&l, 2); l.v[0] = k; s = l.v[0]; printf("%d\\n", s); free(l.v);', LATER),'1'),
+'while_used_number':(m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; s = (int)l.n * 0 + psh(&l, 2); printf("%d\\n", s); free(l.v);', LATER),'1'),
+'while_used_twice':(m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; s = psh(&l, psh(&l, 2)); printf("%d\\n", s); free(l.v);', LATER),'1'),
+'while_used_other':(m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; gl.v[0] = psh(&l, 2); s = gl.v[0]; printf("%d\\n", s); free(l.v);', LATER),'1'),
+'while_used_and':(m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; s = l.v[0] && psh(&l, 2); printf("%d\\n", s); free(l.v);', LATER),'1'),
+'while_used_if':(m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; s = l.v[0] ? psh(&l, 2) : 0; printf("%d\\n", s); free(l.v);', LATER),'1'),
+'while_used_look':(m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; l.v[0] = l.v[0] + look(l.v, look(l.v, 2)); printf("%d\\n", s); free(l.v);', LATER),'0'),
 'typedef_again':(m('T a[2] = {1, 2}; U u = a[1]; printf("%d\\n", u);','typedef int T; typedef T T; typedef T U; typedef U T;'),'2'),
 'choice':(m('const char *k = argc == 1 ? "int" : argc == 2 ? "void" : "func"; printf("%s%s\\n", k, argc > 5 ? " const" : ""); int a[2] = {1, 2}; const int b[3] = {4, 5, 6}; const int *p = argc > 5 ? a : b; int *q = argc > 5 ? 0 : a; printf("%d %d\\n", p[2], q[1]);'),'int\n6 2'),
 'names_inside':(m('int call = 0, set = 1, post = 2, un = 3, at = 4, mem = 5, id = 6, expr = 7, block = 8, decl = 9, lit = 1, cast = 1, bin = 1, label = 1; struct list par = {0}; push(&par, call); int *var = par.v; if (var) call = var[0] + set; printf("%d\\n", call + post + un + at + mem + id + expr + block + decl + lit + cast + bin + label); free(par.v);'),'49'),
@@ -72,6 +80,19 @@ G={
 'mutual':(m('printf("%d\\n", ev(10));','int od(int n); int ev(int n) { return n ? od(n - 1) : 1; } int od(int n) { return n ? ev(n - 1) : 0; }'),'1'),
 }
 R={
+'while_used_assign':m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; l.v[0] = psh(&l, 2); printf("%d\\n", s); free(l.v);', LATER),
+'while_used_add':m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; s = l.v[0] + psh(&l, 2); printf("%d\\n", s); free(l.v);', LATER),
+'while_used_arg':m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; s = look(l.v, psh(&l, 2)); printf("%d\\n", s); free(l.v);', LATER),
+'while_used_arg2':m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; s = look2(psh(&l, 2), l.v); printf("%d\\n", s); free(l.v);', LATER),
+'while_used_addr':m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; s = look(&l.v[0], psh(&l, 2)); printf("%d\\n", s); free(l.v);', LATER),
+'while_used_call':m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; s = head(&l)[0] + psh(&l, 2); printf("%d\\n", s); free(l.v);', LATER),
+'while_used_index':m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; s = l.v[psh(&l, 2)]; printf("%d\\n", s); free(l.v);', LATER),
+'while_used_update':m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; l.v[0] += psh(&l, 2); printf("%d\\n", s); free(l.v);', LATER),
+'while_used_global':m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; gl.v[0] = pshg(2); printf("%d\\n", s); free(l.v);', LATER),
+'while_used_struct':m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; struct lent t = { l.v, psh(&l, 2) }; s = t.k; printf("%d\\n", s); free(l.v);', LATER),
+'while_used_array':m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; int t[2] = { l.v[0], psh(&l, 2) }; s = t[1]; printf("%d\\n", s); free(l.v);', LATER),
+'while_used_print':m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; printf("%d %d", l.v[0], psh(&l, 2)); printf("%d\\n", s); free(l.v);', LATER),
+'while_used_cond':m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; s = l.v[0] + (argc > 1 && psh(&l, 2)); printf("%d\\n", s); free(l.v);', LATER),
 'choice_const':m('const int a[2] = {1, 2}; int b[2] = {0}; int *p = argc > 5 ? b : a; p[0] = 1;'),
 'member_same':m('struct two t = {0}; push(&t.a, 4); push(&t.b, 5); push(&t.v[0], 6); put(&t.a, t.a.v);','struct two { struct list a, b; struct list v[2]; }; const int *peek(const struct list *l) FROM(l) { return l->v; } void put(struct list *l, const int *x) { push(l, *x); push(l, *x); } void puts2(struct two *t, const int *x) { push(&t->a, 1); push(&t->a, *x); } '),
 'member_same_from':m('struct two t = {0}; push(&t.a, 4); push(&t.b, 5); push(&t.v[0], 6); put(&t.a, peek(&t.a));','struct two { struct list a, b; struct list v[2]; }; const int *peek(const struct list *l) FROM(l) { return l->v; } void put(struct list *l, const int *x) { push(l, *x); push(l, *x); } void puts2(struct two *t, const int *x) { push(&t->a, 1); push(&t->a, *x); } '),

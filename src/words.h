@@ -10,6 +10,10 @@
 #define SPEC 256
 #define SETS 512
 #define SIGN 1024
+#define THREAD 2048      /* what parallel.h makes of its words */
+#define ATOMF 4096
+#define KNOWNF 8192
+#define FORMATF 16384
 #define LEVEL(n) ((n) << 16)
 #define WORDS(X) \
     X(NONE, "", 0) \
@@ -37,10 +41,19 @@
     X(BREAK, "break", 0) X(CONTINUE, "continue", 0) X(GOTO, "goto", 0) X(RETURN, "return", 0) \
     X(UNUSED, "unused", HARMLESS) X(MAYBE_UNUSED, "maybe_unused", HARMLESS) X(USED, "used", HARMLESS) X(NOINLINE, "noinline", HARMLESS) X(ALWAYS_INLINE, "always_inline", HARMLESS) X(COLD, "cold", HARMLESS) X(HOT, "hot", HARMLESS) \
     X(FLATTEN, "flatten", HARMLESS) X(DEPRECATED, "deprecated", HARMLESS) X(WARN_UNUSED, "warn_unused_result", HARMLESS) X(NODISCARD, "nodiscard", HARMLESS) X(FALLTHROUGH, "fallthrough", HARMLESS) X(FORMAT, "format", HARMLESS) \
-    X(GNU_PRINTF, "gnu_printf", HARMLESS) X(PRINTF, "printf", HARMLESS) X(SCANF, "scanf", HARMLESS) X(MS_PRINTF, "ms_printf", HARMLESS) \
+    X(GNU_PRINTF, "gnu_printf", HARMLESS) X(PRINTF, "printf", HARMLESS | FORMATF) X(SCANF, "scanf", HARMLESS | FORMATF) X(MS_PRINTF, "ms_printf", HARMLESS) \
     X(VECTOR, "vector_size", VECWORD) X(VECTOR2, "__vector_size__", VECWORD) X(U8, "uint8_t", VECWORD) X(I8, "int8_t", VECWORD) X(U16, "uint16_t", VECWORD) X(I16, "int16_t", VECWORD) X(U32, "uint32_t", VECWORD) X(I32, "int32_t", VECWORD) X(U64, "uint64_t", VECWORD) X(I64, "int64_t", VECWORD) \
     X(STDIN, "stdin", 0) X(STDOUT, "stdout", 0) X(STDERR, "stderr", 0) X(STDINP, "__stdinp", 0) X(STDOUTP, "__stdoutp", 0) X(STDERRP, "__stderrp", 0) \
-    X(C_STDIN, "__crust_stdin__", 0) X(C_STDOUT, "__crust_stdout__", 0) X(C_STDERR, "__crust_stderr__", 0)
+    X(C_STDIN, "__crust_stdin__", 0) X(C_STDOUT, "__crust_stdout__", 0) X(C_STDERR, "__crust_stderr__", 0) \
+    X(PARALLEL, "__parallel__", THREAD) X(LOCK, "__lock__", THREAD) X(UNLOCK, "__unlock__", THREAD) X(TIME_MS, "__time_ms__", THREAD) X(WAIT_ON, "__wait_on__", THREAD) X(WAIT_UNTIL, "__wait_until__", THREAD) X(WAKE_ONE, "__wake_one__", THREAD) X(WAKE_ALL, "__wake_all__", THREAD) \
+    X(AT_ADD, "__atomic_fetch_add", THREAD | ATOMF) X(AT_SUB, "__atomic_fetch_sub", THREAD | ATOMF) X(AT_AND, "__atomic_fetch_and", THREAD | ATOMF) X(AT_OR, "__atomic_fetch_or", THREAD | ATOMF) X(AT_XOR, "__atomic_fetch_xor", THREAD | ATOMF) \
+    X(AT_SWAP, "__atomic_exchange_n", THREAD | ATOMF) X(AT_CAS, "__atomic_compare_exchange_n", THREAD | ATOMF) \
+    X(F_FREE, "free", KNOWNF) X(F_MALLOC, "malloc", KNOWNF) X(F_CALLOC, "calloc", KNOWNF) X(F_REALLOC, "realloc", KNOWNF) X(F_MEMCPY, "memcpy", KNOWNF) X(F_MEMMOVE, "memmove", KNOWNF) X(F_MEMCMP, "memcmp", KNOWNF) X(F_MEMSET, "memset", KNOWNF) \
+    X(F_STRLEN, "strlen", KNOWNF) X(F_STRCMP, "strcmp", KNOWNF) X(F_PUTS, "puts", KNOWNF) X(F_PUTCHAR, "putchar", KNOWNF) X(F_GETCHAR, "getchar", KNOWNF) X(F_ABORT, "abort", KNOWNF) X(F_EXIT, "exit", KNOWNF) X(F_CTZ, "__builtin_ctz", KNOWNF) \
+    X(F_FPRINTF, "fprintf", FORMATF) X(F_SNPRINTF, "snprintf", FORMATF) X(F_FSCANF, "fscanf", FORMATF) X(F_SSCANF, "sscanf", FORMATF) \
+    X(MAIN, "main", 0) X(ZEROED, "zero", 0) X(K_UNSAFE, "unsafe", 0) X(K_GROWS, "grows", 0) X(K_ATMOST, "atmost", 0) X(K_INTO, "into", 0) X(K_FIXED, "fixed", 0) X(K_ENDS, "ends", 0) X(K_WITH, "with", 0) X(K_BELOW, "below", 0) X(K_GIVES, "gives", 0) X(K_IN, "in", 0) \
+    X(SIZE_T, "size_t", 0) X(PTRDIFF_T, "ptrdiff_t", 0) X(TIME_T, "time_t", 0) X(CLOCK_T, "clock_t", 0) X(T_FILE, "FILE", 0) X(UCHAR, "unsigned char", 0) X(SCHAR, "signed char", 0) \
+    X(V_A, "a", 0) X(V_B, "b", 0) X(V_C, "c", 0) X(V_D, "d", 0) X(V_F, "f", 0) X(V_N, "n", 0) X(V_P, "p", 0) X(V_S, "s", 0) X(V_X, "x", 0) X(V_F0, "f_", 0) X(V_D0, "d_", 0) X(V_N0, "n_", 0) X(ONE, "1", 0) X(STAR, "[]*", 0)
 #define X(name, text, flags) W_##name,
 enum word { WORDS(X) W_LAST };
 #undef X

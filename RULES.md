@@ -40,6 +40,8 @@ slow prover.
 3. A borrowed pointer may not outlive what it points into: freed memory, a list that may have grown, or a block that ended.
 4. While a function may change what `x` owns, no other argument may point into `x`. Two members are two things: `put(&r->text, r->other.v)` is fine if
    both own all that they point to.
+   The same goes for the parts of any expression, because C may work them out in any order: `l->v[0] = add(l, x);` is an
+   error if `add` may move the list. Write `int k = add(l, x); l->v[0] = k;`.
 5. `const` goes all the way down: through a `const` pointer nothing can be freed or replaced. A `const` local only borrows.
 6. A pointer and its `COUNT` change together: `*l = (struct list){v, n, cap};`
 7. No reading memory as another type, no numbers that become pointers, no removing `const`.

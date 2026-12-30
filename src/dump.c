@@ -1,6 +1,7 @@
 /* Prints everything the reader understood of a preprocessed file. prover/same_read.py compares it with the Python version. */
 #include "read.h"
 #include "parse.h"
+#include "types.h"
 static void show_node(const struct reader *r, int e); static void show_type(const struct reader *r, int t);
 static void show_word(const struct reader *r, int id) { fputs(say(r, id), stdout); }
 static void show_list(const struct reader *r, struct node n) { putchar('['); for (int i = 0; i < n.n; i++) { if (i) putchar(' '); show_node(r, r->kids.v[n.at + i]); } putchar(']'); }
@@ -14,7 +15,7 @@ static void show_type(const struct reader *r, int t)
 {
     if (!t) { putchar('-'); return; }
     struct type y = r->types.v[t];
-    const char *k = y.k == Y_INT ? "int" : y.k == Y_VOID ? "void" : y.k == Y_PTR ? "ptr" : y.k == Y_ARR ? "arr" : y.k == Y_STRUCT ? "struct" : y.k == Y_UNION ? "union" : y.k == Y_FN ? "fn" : y.k == Y_NAMED ? "named" : "func";
+    const char *k = y.k ? kind_name(y.k) : "init";
     printf("<%s%s '", k, y.fixed ? " const" : ""); show_word(r, y.text); printf("' "); show_node(r, y.size); printf(" (");
     for (int i = 0; i < y.nparams; i += 2) { if (i) putchar(' '); show_word(r, r->kids.v[y.params + i]); putchar(':'); show_type(r, r->kids.v[y.params + i + 1]); }
     printf(") "); show_notes(r, y); putchar(' '); show_type(r, y.to); putchar('>');
@@ -59,10 +60,10 @@ static void show_node(const struct reader *r, int e)
 static void show_set(const struct reader *r, const char *what TEXT, const struct map *m) { for (size_t i = 0; i < m->p.n; i++) if (m->p.v[i].k >= 0) { printf("%s ", what); show_word(r, m->p.v[i].k); putchar('\n'); } }
 static void show_types(const struct reader *r, const char *what TEXT, const struct map *m) { for (size_t i = 0; i < m->p.n; i++) if (m->p.v[i].k >= 0) { printf("%s ", what); show_word(r, m->p.v[i].k); putchar(' '); show_type(r, m->p.v[i].v); putchar('\n'); } }
 static void show_sum(const struct reader *r, const char *what TEXT, struct sum s) { printf("%s ", what); show_word(r, s.text); putchar(' '); show_word(r, s.m); putchar(' '); show_word(r, s.e); putchar(' '); show_node(r, s.c); putchar(' '); show_node(r, s.z); putchar('\n'); }
-static void show(struct reader *r)
+static void show(struct reader *r, int after)      /* after: the words of system headers were compared before */
 {
     static const char kinds[] = "nscio e";
-    for (size_t i = 0; i < r->t.n; i++) { struct tok k = r->t.v[i]; printf("t %c %d %d %d %d ", kinds[k.k], k.at, k.end, k.line, k.sys); show_word(r, k.file); putchar(' '); show_word(r, k.v); putchar('\n'); }
+    for (size_t i = 0; i < r->t.n; i++) { struct tok k = r->t.v[i]; if (after && k.sys) continue; printf("t %c %d %d %d %d ", kinds[k.k], k.at, k.end, k.line, k.sys); show_word(r, k.file); putchar(' '); show_word(r, k.v); putchar('\n'); }
     for (size_t i = 0; i < r->odd.n; i++) { printf("odd "); show_word(r, r->odd.v[i]); putchar('\n'); }
     for (size_t i = 0; i + 1 < r->skipped.n; i += 2) { printf("skipped "); show_word(r, r->skipped.v[i]); putchar(' '); show_word(r, r->skipped.v[i + 1]); putchar('\n'); }
     if (r->bad) { printf("REFUSED "); show_word(r, r->why); putchar('\n'); return; }
@@ -95,15 +96,96 @@ static void show(struct reader *r)
     }
     printf("threaded %d anon %d\n", r->threaded, r->anon);
 }
+/* ---- what each expression is, for part 2 */
+static int failed(struct reader *r, int at)      /* says what went wrong, and goes on */
+{
+    if (!r->bad) return 0;
+    putchar('!'); show_word(r, r->why); putchar('\n');
+    r->bad = 0; r->dead = 0; r->i = at; r->deep = 0; r->tmp.n = 0;
+    return 1;
+}
+static void show_sorted(const struct reader *r, struct map m)
+{
+    struct ints o = {0};
+    for (size_t i = 0; i < m.p.n; i++) { ints_add(&o, m.p.v[i].k); for (size_t j = o.n - 1; j && strcmp(say(r, o.v[j]), say(r, o.v[j - 1])) < 0; j--) { int x = o.v[j]; o.v[j] = o.v[j - 1]; o.v[j - 1] = x; } }
+    for (size_t i = 0; i < o.n; i++) { putchar(' '); show_word(r, o.v[i]); }
+    putchar('\n'); free(o.v); map_free(m);
+}
+static void look(struct reader *r, int e)
+{
+    int at = r->i; struct node n = nd(r, e);
+    printf("E "); show_node(r, e); printf("\nt ");
+    int t = typ(r, e);
+    if (!failed(r, at)) {
+        show_type(r, t); printf("\nh ");
+        if (n.k != E_INIT) {
+            int h = holds(r, t, H_PTR) * 64 + holds(r, t, H_OWNED) * 32 + holds(r, t, H_MINE) * 16 + holds(r, t, H_LENT) * 8 + holds(r, t, H_RAW) * 4 + muts(r, t) * 2 + is_char(r, t);
+            if (!failed(r, at)) printf("%d\n", h);
+        } else putchar('\n');
+    }
+    printf("p ");
+    int p = null(r, e) * 2 + pure(r, e);
+    if (!failed(r, at)) printf("%d\n", p);
+    struct map m = {0}, c = {0};
+    printf("n"); names(r, e, &m);
+    if (failed(r, at)) map_free(m); else show_sorted(r, m);
+    printf("c"); changed(r, e, &c); show_sorted(r, c);
+    if (n.k == E_CALL) { printf("f "); int f = callee(r, e); if (!failed(r, at)) { show_type(r, f); putchar('\n'); } }
+    if (n.k == E_SET) { printf("m "); int l = typ(r, n.a); if (!r->bad) match(r, l, n.b); if (!failed(r, at)) printf("ok\n"); }
+}
+static void look_all(struct reader *r, int e)
+{
+    struct ints all = {0};
+    walk(r, e, &all);
+    for (size_t i = 0; i < all.n; i++) if (nd(r, all.v[i]).k != E_ITEM) look(r, all.v[i]);
+    free(all.v);
+}
+static void probe(struct reader *r, int x)
+{
+    if (!x) return;
+    struct node n = nd(r, x);
+    if (n.k < S_BLOCK) { look_all(r, x); return; }
+    if (n.k == S_BLOCK || n.k == S_FOR) scope_open(r);
+    for (int i = 0; i < n.n; i++) {
+        int q = r->kids.v[n.at + i]; struct node v = nd(r, q);
+        if (n.k != S_DECL) { probe(r, q); continue; }
+        if (v.a) { look_all(r, v.a); int at = r->i; printf("m "); match(r, v.t, v.a); if (!failed(r, at)) printf("ok\n"); }
+        scope_add(r, v.s, v.t);
+    }
+    if (n.k != S_VAR) { probe(r, n.a); probe(r, n.b); probe(r, n.c); probe(r, n.d); }
+    if (n.k == S_BLOCK || n.k == S_FOR) scope_close(r);
+}
+static void show_types_of(struct reader *r, int after)      /* only functions after this line */
+{
+    show_types(r, "lib", &r->lib); show_types(r, "known", &r->known);
+    if (r->bad) { printf("REFUSED "); show_word(r, r->why); putchar('\n'); return; }
+    for (size_t i = 0; i < r->fns.n; i++) {
+        struct fn f = r->fns.v[i];
+        if (!f.body || r->t.v[f.brace].sys || r->t.v[f.tok].line <= after) continue;
+        r->bad = 0; r->dead = 0; r->deep = 0; r->tmp.n = 0; r->i = f.brace;
+        printf("body "); show_word(r, f.name); putchar(' ');
+        int s = ast(r, (int)i);
+        if (failed(r, f.brace)) continue;
+        show_node(r, s); putchar('\n');
+        scope_clear(r); r->i = f.brace;
+        struct type y = ty(r, f.t);
+        for (int k = 0; k < y.nparams; k += 2) { int n = r->kids.v[y.params + k], t = r->kids.v[y.params + k + 1]; scope_add(r, n, t); }
+        probe(r, s);
+    }
+    printf("used"); struct map m = TAKE(r->used); show_sorted(r, m);
+}
 int main(int argc, char **argv)
 {
+    int types = 0, after = 0;
     for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "-t")) { types = 1; continue; }
+        if (!strcmp(argv[i], "-after") && i + 1 < argc) { after = atoi(argv[i + 1]); i++; continue; }
         struct reader r = {0}; struct text x = {0};
         if (!read_file(&x, argv[i])) { printf("cannot read %s\n", argv[i]); free(x.v); return 1; }
-        words_first(&r);
+        begin(&r);
         put_n(&r.text, x.v, x.n);
-        node_none(&r);
-        split(&r, &x); promises(&r); top(&r); show(&r);
+        split(&r, &x); promises(&r); top(&r);
+        if (types) show_types_of(&r, after); else show(&r, after);
         printf("=====\n");
         free(x.v); reader_free(r);
     }

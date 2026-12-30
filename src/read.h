@@ -40,6 +40,9 @@ struct reader {
     struct ints odd, skipped;         /* skipped: file, why, file, why... */
     struct map mine, vec;
     int anon, threaded;
+    struct map lib, known, used;      /* functions of the C library: their types. used: functions that were called */
+    struct ints scope, blocks;        /* name, type, name, type...: the last one counts. blocks: where each block starts */
+    int t_int, t_size, t_diff, t_long2, t_void, t_star;      /* types that are often needed */
 };
 static const char *say(const struct reader *r, int id) FROM(r) TEXT { return word(&r->names, id); }
 static int flags_of(int id)
