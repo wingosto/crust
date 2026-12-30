@@ -42,6 +42,8 @@ G={
 'take_put':(m('struct list l = {0}; push(&l, 4); clear(&l); push(&l, 5); printf("%d\\n", l.v[0]); free(l.v);','void clear(struct list *l) { free(l->v); *l = (struct list){0, 0, 0}; }'),'5'),
 }
 R={
+'gnu89_undeclared':m('double x = sqrt(2.0); printf("%f\\n", x);'),
+'gnu89_return':m('const char *p = f(argc); puts(p);','const char *f(int c) FROM(0) { if (c > 5) return "a"; return; }'),
 'use_after_free':m('int *p = malloc(4); if (!p) return 1; free(p); return p[0];'),
 'double_free':m('int *p = malloc(4); free(p); free(p);'),
 'double_free_loop':m('int *p = malloc(4); for (int i = 0; i < 2; i++) free(p);'),
@@ -166,12 +168,12 @@ S={
 'zero_member':m('struct f *x = calloc(1, sizeof *x); if (!x) return 1; return x->p[one(2000000)];','struct f { const int *p COUNT(4000000); };'),
 }
 def head(h): global HEAD; HEAD=h
-PLAIN=set()                                                   # refused by any C compiler: every other one has to be refused by the rules
+PLAIN={'gnu89_undeclared'}                                                   # refused by any C compiler: every other one has to be refused by the rules
 def run(job):
     kind,n,src,want=job
     with tempfile.TemporaryDirectory() as d:
         q=Path(d)/'t.c'; q.write_text(HEAD+src,encoding='utf-8'); exe=str(Path(d)/'t.exe'); sys.argv=['x']
-        c=subprocess.run([sys.executable,str(H/'crust.py'),str(q),'-o',exe,'-w'],capture_output=True,text=True,encoding='utf-8'); o=c.stdout.strip().splitlines(); last=o[-1] if o else c.stderr[-200:]; built=Path(exe).exists()
+        c=subprocess.run([sys.executable,str(H/'crust.py'),str(q),'-o',exe,'-w',*['-std=gnu89'][:n.startswith('gnu89')]],capture_output=True,text=True,encoding='utf-8'); o=c.stdout.strip().splitlines(); last=o[-1] if o else c.stderr[-200:]; built=Path(exe).exists()
         if 'Traceback' in c.stderr: return False,kind,n,'CRASH '+c.stderr.strip().splitlines()[-1]
         if kind=='refuse':
             at=re.match(r'ERROR t\.c:(\d+)',o[0]) if o else None; first=HEAD.count('\n')      # an error in the shared part would prove nothing

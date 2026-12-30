@@ -65,7 +65,7 @@ def work(job):
             except Exception as x: holes.append(('CRASH '+repr(x)[:150],c)); continue
             if f['errors'] or [z for z in f['needs'] if z not in f['has']]: continue
             t=d/'g.c'; t.write_text('#define CRUST\nvoid *calloc(__SIZE_TYPE__, __SIZE_TYPE__);\n'+crust.STOP+'\n'.join(f'#define fail_{k}() crust_stop("{crust.message(v)}")' for k,v in f['log'].items())+'\n'+f['text'],encoding='utf-8')
-            r=subprocess.run(['gcc',rnd.choice(('-O1','-O2')),'-w','-std=gnu17','-fno-tree-vectorize',*crust.SAFE,*NB,*INC,str(t),GUARD,*W,'-o',str(d/'g.exe')],capture_output=True,text=True)
+            r=subprocess.run(['gcc',rnd.choice(('-O1','-O2')),*crust.STRICT,'-std=gnu17','-fno-tree-vectorize',*crust.SAFE,*NB,*INC,str(t),GUARD,*W,'-o',str(d/'g.exe')],capture_output=True,text=True)
             if r.returncode: holes.append(('GCC '+' '.join(l for l in r.stderr.splitlines() if 'error' in l)[:150],c)) if 'error' in r.stderr else None; continue
             built+=1
             try: r=subprocess.run([str(d/'g.exe')],capture_output=True,timeout=3,cwd=d,stdin=subprocess.DEVNULL)

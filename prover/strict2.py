@@ -1498,8 +1498,8 @@ class Unit:
         if k == 'goto': return f'goto {st[2]};'
         if k == 'label': return f'{st[2]}: ;'
         if k == 'return':
-            if st[2] is None: return 'return;'
             r = self.fn['t'].to
+            if st[2] is None: return 'return;' if not RUN or self.real(r).kind == 'void' else self.no('return without a value')
             if self.real(r).kind == 'ptr':
                 n = self.fn['t'].notes
                 if 'owned' not in n and 'from' not in n: self.no('returns a pointer without OWNED')

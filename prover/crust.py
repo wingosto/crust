@@ -16,6 +16,8 @@ from strict2 import norm
 FLAGS = r'-(O[0123sz]|std=(gnu|c)\w+|[IDU].+|W(?!l,|a,|p,)[\w=+-]*|w|g\w*|pedantic|pipe|s|static|m(arch|tune|cpu)=[\w.+-]+|m(sse|avx|bmi|popcnt|fma|lzcnt)[\w.]*|flto(=\w+)?|fno-lto|funroll-loops|fno-tree-vectorize|f(no-)?omit-frame-pointer|fPI[CE]|fstack-protector[\w-]*|fcf-protection\S*|fprofile-(use|generate)\S*)'      # the others could take promises away
 # ivopts: GCC 16.1 can delete a bounds check there, see gcc_ivopts_bug.c
 SAFE = ['-fwrapv', '-fno-strict-aliasing', '-ftrivial-auto-var-init=zero', '-fno-delete-null-pointer-checks', '-fno-aggressive-loop-optimizations', '-fno-ivopts', '-fsanitize=float-cast-overflow,bool', '-fsanitize-trap=float-cast-overflow,bool'] + ([] if os.name == 'nt' else ['-fstack-clash-protection'])
+# GCC 13 and older only warn about these, and so do newer ones with -std=gnu89 or -Wno-...: a function that is not declared would return an int, also when it is a pointer
+STRICT = [f'-Werror={x}' for x in ('implicit-function-declaration', 'implicit-int', 'int-conversion', 'incompatible-pointer-types')]
 SPECIAL = {'each', 'fixed', 'unique', 'adds', 'fills', 'budget', 'deep', 'in', 'after', 'keeps'}
 STOP = '''#define CRUST_TEXT2_(x) #x
 #define CRUST_TEXT_(x) CRUST_TEXT2_(x)
@@ -99,7 +101,7 @@ def compile_(job):
     def source(kind):
         z = [f'#define fail_{k}() ((void)0)' if k in f['proved'] else f'#define fail_{k}() crust_stop("{message(v)}")' if kind == 'run' else f'#define fail_{k}() ({{ extern __attribute__((noreturn, cold, error("unproved"))) void left_{k}(void); left_{k}(); }})' for k, v in f['log'].items()]
         q = Path(f'{stem}.{kind}.c'); q.write_text('#define CRUST\ntypedef __SIZE_TYPE__ size_t;\nvoid *calloc(__SIZE_TYPE__, __SIZE_TYPE__);\n' + STOP + '\n'.join(z) + '\n' + f['text'], encoding='utf-8', newline='\n'); return str(q)
-    r = gcc(['-c', *flags, *SAFE, '-Werror=format', '-fmax-errors=0', source('list'), '-o', f'{stem}.l.o']); left = {int(x) for x in re.findall(r"call to '?.?left_(\d+)", r.stderr)}
+    r = gcc(['-c', *(x for x in flags if x[:2] not in ('-w', '-W')), *SAFE, *STRICT, '-Werror=format', '-Wno-format-truncation', '-Wno-format-overflow', '-Wno-format-zero-length', '-Wno-format-extra-args', '-fmax-errors=0', source('list'), '-o', f'{stem}.l.o']); left = {int(x) for x in re.findall(r"call to '?.?left_(\d+)", r.stderr)}
     real = [l for l in r.stderr.splitlines() if re.search(r'error: ', l) and not re.search(r"call to '?.?left_\d+", l)]
     if real or r.returncode and not left: return None, left, '\n'.join(real)[:3000] or r.stderr[-3000:]
     if not make: return None, left, ''
