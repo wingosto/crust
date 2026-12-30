@@ -274,12 +274,14 @@ static int struct_(struct reader *r)
     return plain(r, kind, text);
 }
 struct piece_of { int at, n; };      /* of kids */
+static void solver_gone(struct reader *r) { want(r, W_LPAR); if (r->bad) return; here(r); put(&r->msg, word(&r->names, cur(r))); put(&r->msg, " needed the solver, which crust no longer has"); stop(r); }
 static struct piece_of notes(struct reader *r)
 {
     struct piece_of p = {0}; size_t from = r->tmp.n;
     while (!r->bad && flags_of(cur(r)) & NOTE) {
         int v = take(r), e = 0;
-        if (flags_of(v) & WITHARG) { want(r, W_LPAR); e = expr(r); want(r, W_RPAR); }
+        if (v == W_N_GONE) solver_gone(r);
+        if (flags_of(v) & WITHARG && !r->bad) { want(r, W_LPAR); e = expr(r); want(r, W_RPAR); }
         if (r->bad) break;
         tmp_pair(r, from, bare(r, v), e);
     }
@@ -718,28 +720,10 @@ static void global(struct reader *r, int store, struct decl d)
     }
 }
 static int tool_name(const struct reader *r, int id) { const char *s = say(r, id); size_t n = strlen(s); return n && s[n - 1] == '_' || strstr(s, "__") != 0; }
-static void fact(struct reader *r, int sum)      /* SUM_IN(type, member, e, c, z) and FACT(type, member, e, c) */
-{
-    struct sum s = {0};
-    want(r, W_LPAR);
-    int t = typename_(r);
-    want(r, W_COMMA); s.m = take(r); want(r, W_COMMA); s.e = take(r); want(r, W_COMMA); s.c = cond(r);
-    if (sum) { want(r, W_COMMA); s.z = cond(r); }
-    want(r, W_RPAR);
-    if (r->bad) return;
-    s.text = real_text(r, t);
-    size_t n = sum ? r->sums.n : r->facts.n;
-    for (size_t i = 0; i < n; i++) {
-        struct sum o = sum ? r->sums.v[i] : r->facts.v[i];
-        if (o.text == s.text && o.m == s.m) { if (sum) r->sums.v[i] = s; else r->facts.v[i] = s; return; }
-    }
-    if (sum) sums_add(&r->sums, s); else sums_add(&r->facts, s);
-}
 static void one(struct reader *r, int a)      /* one declaration at the top of the file */
 {
     if (got(r, W_SEMI)) return;
-    if (got(r, W_N_SUM)) { fact(r, 1); return; }
-    if (got(r, W_N_FACT)) { fact(r, 0); return; }
+    if (got(r, W_N_GONE)) { solver_gone(r); return; }
     if (cur(r) == W_ASSERT) { r->msg.n = 0; stop(r); return; }
     struct specs s = specs(r);
     if (r->bad || got(r, W_SEMI)) return;
@@ -783,6 +767,6 @@ static void reader_free(struct reader r)      /* after owners_clear */
     names_free(r.names); free(r.text.v); free(r.t.v); free(r.nodes.v); free(r.types.v); free(r.kids.v); free(r.tmp.v); free(r.msg.v);
     map_free(r.typedefs); map_free(r.structs); map_free(r.fn); map_free(r.consts); map_free(r.globals); map_free(r.enums); map_free(r.enumt); map_free(r.inside); map_free(r.outside);
     map_free(r.mine_static); map_free(r.hasinit); map_free(r.values); map_free(r.mine); map_free(r.vec);
-    free(r.shapes.v); free(r.fns.v); free(r.nums.v); free(r.sums.v); free(r.facts.v); free(r.odd.v); free(r.skipped.v);
+    free(r.shapes.v); free(r.fns.v); free(r.nums.v); free(r.odd.v); free(r.skipped.v);
     map_free(r.lib); map_free(r.known); map_free(r.used); free(r.scope.v); free(r.blocks.v);
 }

@@ -1387,15 +1387,16 @@ static void check(struct reader *r, int s, struct state *st)
 }
 static void owners_clear(struct reader *r)
 {
-    map_clear(&r->o.own); map_clear(&r->o.types); map_clear(&r->o.fixed); map_clear(&r->o.lend); map_clear(&r->o.firm); map_clear(&r->o.into); map_clear(&r->o.set_ids);
+    map_clear(&r->o.own); map_clear(&r->o.types); map_clear(&r->o.fixed); map_clear(&r->o.lend); map_clear(&r->o.firm); map_clear(&r->o.into); map_clear(&r->o.set_ids); map_clear(&r->o.aimed);
     r->o.sets.n = 0; r->o.pool.n = 0; r->o.vis.n = 0; r->o.ends.n = 0; r->o.brk0 = 0; r->o.cont0 = 0;
     states_cut(&r->o.brk, 0); states_cut(&r->o.cont, 0); jumps_cut(&r->o.jumps, 0); jumps_cut(&r->o.entries, 0);
 }
 static void owners_free(struct owner o)      /* after owners_clear */
 {
-    map_free(o.own); map_free(o.types); map_free(o.fixed); map_free(o.lend); map_free(o.firm); map_free(o.into); map_free(o.set_ids); map_free(o.touch); map_free(o.loose); map_free(o.borrows);
+    map_free(o.own); map_free(o.types); map_free(o.fixed); map_free(o.lend); map_free(o.firm); map_free(o.into); map_free(o.set_ids); map_free(o.aimed); map_free(o.touch); map_free(o.loose); map_free(o.borrows);
     free(o.sets.v); free(o.pool.v); free(o.vis.v); free(o.ends.v); free(o.brk.v); free(o.cont.v); free(o.jumps.v); free(o.entries.v);
 }
+static void aim(struct reader *r, int e) { struct node n = snd(r, e); while (n.k == E_MEM) n = snd(r, n.a); if (n.k == E_ID) map_set(&r->o.aimed, n.s, 1); }
 /* What the function number f assigns, and main() with the length of argv. Its body has to be there: fns.v[f].body. */
 static void begin_fn(struct reader *r, int f)
 {
@@ -1403,6 +1404,11 @@ static void begin_fn(struct reader *r, int f)
     owners_clear(r); r->o.fn = f;
     walk(r, x.body, &all);
     for (size_t i = 0; i < all.n; i++) { struct node n = nd(r, all.v[i]); int v = n.k == E_SET || n.k == E_POST || is_step(n) ? id_of(r, n.a) : 0; if (v) map_set(&r->o.set_ids, v, 1); }
+    for (size_t i = 0; i < all.n; i++) {
+        struct node n = nd(r, all.v[i]);
+        if (n.k == E_UN && n.s == W_AND) aim(r, n.a);
+        if (n.k == E_CALL && id_of(r, n.a) == W_N_TAKE) for (int j = 0; j < n.n; j++) aim(r, r->kids.v[n.at + j]);
+    }
     free(all.v);
     if (x.name == W_MAIN && y.nparams == 4 && real_kind(r, r->kids.v[y.params + 3]) == Y_PTR && !map_has(&r->o.set_ids, r->kids.v[y.params])) {
         struct type q = ty(r, r->kids.v[y.params + 3]); size_t from = r->tmp.n; int count = leaf(r, E_ID, r->kids.v[y.params]);

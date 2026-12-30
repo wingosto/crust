@@ -9,8 +9,8 @@ from pathlib import Path
 class Refuse(Exception): pass
 RUN = bool(os.environ.get('CRUST_RUN'))                # what is not proved is checked when the program runs (crust.py)
 TOK = re.compile(r'''(?P<ws>\s+)|(?P<num>\.?\d(?:[eEpP][+-]|[\w.])*)|(?P<str>L?"(?:\\.|[^"\\])*")|(?P<chr>L?'(?:\\.|[^'\\])*')|(?P<id>[A-Za-z_]\w*)|(?P<op>\.\.\.|<<=|>>=|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||[-+*/%&|^]=|.)''', re.S | re.A)
-WITHARG = {'__count__', '__below__', '__with__', '__gives__', '__atmost__', '__in__', '__each__', '__fills__', '__unique__', '__adds__', '__budget__', '__from__', '__when__', '__keeps__', '__after__', '__into__', '__guarded__'}
-NOTE = WITHARG | {'__owned__', '__opt__', '__fixed__', '__grows__', '__deep__', '__ends__', '__stays__', '__unsafe__', '__text__'}
+WITHARG = {'__count__', '__below__', '__with__', '__gives__', '__atmost__', '__from__', '__when__', '__into__', '__guarded__'}
+NOTE = WITHARG | {'__owned__', '__opt__', '__fixed__', '__ends__', '__stays__', '__unsafe__', '__text__', '__gone__'}
 BASE = {'void', 'char', 'short', 'int', 'long', 'signed', 'unsigned', 'float', 'double', '_Bool'}
 STORE = {'static', 'extern', 'typedef', 'register', 'inline', '__inline', '__inline__', '_Noreturn', '__extension__'}
 QUAL = {'const', 'restrict', '__restrict', '__restrict__'}
@@ -75,7 +75,7 @@ class Unit:
     def __init__(self, text):
         self.text = text; self.t = []; self.i = 0
         self.typedefs, self.structs, self.fns, self.consts, self.globals = {}, {}, {}, set(), {}
-        self.anon = 0; self.checks = 0; self.log = {}; self.ours = set(); self.sums = {}; self.enum = {}; self.firm = {}; self.skipped = []; self.facts = {}; self.cache = None; self.copy = {}; self.orig = {}; self.asts = {}; self.hard = set(); self.borrows = set(); self.regrown = set(); self.tempcall = {}; self.values = {}; self.starts = []; self.temps = 0; self.tables = {}; self.hasinit = set(); self.inside_ = set(); self.outside = set(); self.mine_static = set(); self.parallels = []; self.sent = 0; self.race = {}; self.calls = {}; self.workers = {}; self.threaded = False
+        self.anon = 0; self.checks = 0; self.log = {}; self.enum = {}; self.skipped = []; self.cache = None; self.asts = {}; self.borrows = set(); self.regrown = set(); self.tempcall = {}; self.values = {}; self.starts = []; self.temps = 0; self.tables = {}; self.hasinit = set(); self.inside_ = set(); self.outside = set(); self.mine_static = set(); self.parallels = []; self.sent = 0; self.race = {}; self.calls = {}; self.workers = {}; self.threaded = False
         file, line, system, at, first = '', 0, False, 0, {}; name = ''; self.mine, self.odd, self.vec = set(), [], set()
         for raw in re.findall(r'[^\n]*\n|[^\n]+', text):
             m = re.match(r'# (\d+) "([^"]*)"(.*)', raw)
@@ -231,10 +231,12 @@ class Unit:
             self.structs[text] = m; self.threaded |= RUN and text == TH.MUTEX
         self.attributes()
         return T(kind, text=text)
+    def gone(self): self.take('('); self.no(f'{self.v} needed the solver, which crust no longer has')
     def notes(self):
         n = {}
         while self.v in NOTE:
             v = self.take()
+            if v == '__gone__': self.gone()
             if v in WITHARG: self.take('('); n[v.strip('_')] = self.expr(); self.take(')')
             else: n[v.strip('_')] = True
         return n
@@ -471,12 +473,7 @@ class Unit:
             if self.t[a].sys: self.system(); continue
             try:
                 if self.got(';'): continue
-                if self.got('__sum__'):
-                    self.take('('); ty = self.typename(); self.take(','); m = self.take(); self.take(','); e = self.take(); self.take(','); c = self.cond(); self.take(','); z = self.cond(); self.take(')')
-                    self.sums[self.real(ty).text, m] = (e, c, z); continue
-                if self.got('__fact__'):
-                    self.take('('); ty = self.typename(); self.take(','); m = self.take(); self.take(','); e = self.take(); self.take(','); c = self.cond(); self.take(')')
-                    self.facts.setdefault(self.real(ty).text, {})[m] = (e, c); continue
+                if self.v == '__gone__': self.take(); self.gone()
                 if self.v == '_Static_assert': raise Refuse('')
                 s, b = self.specs()
                 if self.got(';'): continue
@@ -797,12 +794,17 @@ class Unit:
                 elif any('owned' in t.notes or (self.real(t).kind == 'ptr' and not self.real(t).to.const and self.holds(self.real(t).to, 'ptr')) for _, t in self.fns[f]['t'].params): return False
         return True
     def begin(self, name):
-        f = self.fns[name]; a = self.ast(name); self.cache, self.copy, self.orig = {}, {}, {}
+        f = self.fns[name]; a = self.ast(name); self.cache = {}
         self.set_ids = {self.strip(x[2])[1] for x in self.walk(a) if x[0] in ('set', 'post') or (x[0] == 'un' and x[1] in ('++', '--')) if self.strip(x[2])[0] == 'id'}
+        self.aimed = set()                                     # variables that something may point to, so that others can change them
+        for x in self.walk(a):
+            for y in [x[2]] if x[0] == 'un' and x[1] == '&' else x[2] if x[0] == 'call' and self.strip(x[1]) == ('id', '__take__') else []:
+                y = self.strip(y)
+                while y[0] == 'mem': y = self.strip(y[1])
+                if y[0] == 'id': self.aimed.add(y[1])
         names = [d[0] for x in self.walk(a) if x[0] == 'decl' for d in x[2]]
-        self.once = {n for n in names if names.count(n) == 1} - self.set_ids - {n for n, _ in f['t'].params}
         self.steady = {n for n, t in f['t'].params if self.real(t).kind == 'ptr' and not {'opt', 'count', 'owned'} & set(t.notes)} - self.set_ids - set(names)
-        self.is_stable = self.stable(name); self.firm[name] = set(self.steady)
+        self.is_stable = self.stable(name)
     def path(self, e):
         ms = []; e = self.strip(e)
         while True:
@@ -821,33 +823,10 @@ class Unit:
             z = self.strip(z[1])
         p = self.path(e)
         if not p or not p[1]: return None
-        t = self.typ(e); r = self.real(t); own = self.real(self.typ(e[1])); obj = self.real(self.scope[0][p[0]]).to
+        t = self.typ(e); r = self.real(t)
         if r.kind not in ('ptr', 'int'): return None
-        fixed = obj.const and self.real(obj).text in self.facts
-        if not fixed and not (r.kind == 'ptr' and t.notes) and not self.is_count(e): return None
+        if not (r.kind == 'ptr' and t.notes) and not self.is_count(e): return None
         self.cache[p] = t; return '___'.join((p[0], *p[1]))
-    def origin(self, e):
-        """(struct, member) of the constant array with facts that e points into."""
-        e = self.strip(e)
-        if e[0] == 'id': return self.orig.get(e[1])
-        if e[0] == 'bin' and e[1] == '+': return self.origin(e[2])
-        if e[0] == 'un' and e[1] == '&' and self.strip(e[2])[0] == 'at': return self.origin(self.strip(e[2])[1])
-        if e[0] == 'mem' and self.cache is not None and self.is_stable and self.path(e) and len(self.path(e)[1]) == 1:
-            o = self.real(self.typ(e[1])); obj = self.real(self.scope[0][self.path(e)[0]]).to; m = self.members(o)[e[2]]
-            if obj.const and e[2] in self.facts.get(o.text, {}) and m.kind == 'ptr' and m.to.const: return e[1], e[2]
-    def says(self, o, value):
-        if RUN: return ''
-        ty = self.real(self.typ(o[0])); e, c = self.facts[ty.text][o[1]]
-        c = self.subst(c, {**{m: ('mem', o[0], m) for m in self.members(ty)}, e: value}); return ' '.join(f'ASSUME_({self.g(x)});' for x in self.ands(c))
-    def ands(self, c):
-        c = self.strip(c); return self.ands(c[2]) + self.ands(c[3]) if c[0] == 'bin' and c[1] == '&&' else [c]
-    def element(self, a, member=None):
-        """An element of such an array, with what is known of it."""
-        b = self.strip(a[1]); o = self.origin(b)
-        if not o or getattr(self, 'bare', False): return None
-        if b[0] == 'id' and b[1] in self.copy and self.strip(a[2]) == ('num', '0'): return f'{b[1]}__v.{member}' if member else None
-        t = self.typ(a); self.scope.append({'v_': T(t.kind, t.to, t.text, True)}); s = self.says(o, ('id', 'v_')); self.scope.pop()
-        self.apart(a[1], a[2]); return f'({{ {self.show(T(t.kind, t.to, t.text, True), "v_")} = ({self.g(a[1])})[{self.ck(self.g(a[2]), self.length(a[1]), key=('at', a))}]; {s} v_{"." + member if member else ""}; }})'
     def limit(self, x):
         x = self.strip(x)
         if x[0] != 'mem': return None
@@ -857,7 +836,6 @@ class Unit:
         z = x = self.strip(x)
         while z[0] in ('mem', 'par', 'at'):
             if self.union(z) and not (RUN and self.pure(x)): self.no('writes into a union')
-            if z[0] == 'mem' and 'grows' in self.typ(z).notes: self.hard.add(self.fn['name'])
             if z[0] == 'mem' and 'stays' in self.typ(z).notes: self.no(f'changes {z[2]}, which STAYS')
             z = self.strip(z[1])
         q = RUN and self.guard(x)
@@ -878,18 +856,6 @@ class Unit:
         for m, q in self.members(t).items():
             if 'atmost' in q.notes: yield ('mem', at, m)
             elif self.real(q).kind == 'struct': yield from self.limits(q, ('mem', at, m))
-    def proven(self, ty):
-        """C that checks every fact about one struct."""
-        t = T('struct', text=ty); self.scope = [{'x': T('ptr', T('struct', text=ty, const=True))}]; self.cache = None; out = []; x = ('at', ('id', 'x'), ('num', '0'))
-        self.bare = True
-        for m, (e, c) in self.facts[ty].items():
-            q = self.members(t)[m]; sib = {k: ('mem', x, k) for k in self.members(t)}
-            if q.kind == 'ptr':
-                self.scope[0]['v'] = q.to; k = self.g(self.subst(c, {**sib, e: ('id', 'v')}))
-                out.append(f'    for (size_t i = 0; i < {self.g(self.subst(q.notes["count"], sib))}; i++) {{ {self.show(T(q.to.kind, q.to.to, q.to.text, True), "v")} = x->{m}[i]; if (!({k})) __builtin_trap(); }}')
-            else: out.append(f'    if (!({self.g(self.subst(c, {**sib, e: ("mem", x, m)}))})) __builtin_trap();')
-        self.bare = False; return f'void {ty.split()[-1]}_proven(const {ty} *x)\n{{\n' + '\n'.join(out) + '\n}\n'
-
     # ---- code with checks
     def key(self, kind, node): return (*self.where, self.fn['name'], kind, norm(node))
     # ---- inner loops, twice: without checks when the first and the last index fit, which is asked once before it starts
@@ -979,7 +945,7 @@ class Unit:
         if k == 'at' and RUN and not t.notes:
             b = self.strip(e[1]); ps = self.fn['t'].params; text = self.fn['name'] == 'main' and len(ps) > 1 and b == ('id', ps[1][0]) and b[1] not in self.set_ids
             return f'({self.g(e)} ? (size_t)__builtin_strlen({self.g(e)}) + 1 : 0)' if text else f'({self.g(e)} ? (size_t)1 : 0)'
-        if k == 'at': return '(size_t)1' if not t.notes else self.no('the length of this pointer is not known')      # the prover asks where it is from
+        if k == 'at': return '(size_t)1' if not t.notes else self.no('the length of this pointer is not known')
         if k == 'call' and self.known(e, '__take__') and RUN: return self.length(e[2][0])
         if k == 'id' and e[1] in self.globals and not any(e[1] in z for z in self.scope) and 'text' in t.notes: return f'({e[1]} ? (size_t)__builtin_strlen({e[1]}) + 1 : 0)'
         if k == 'id': return e[1] + '__n' if any(e[1] in s for s in self.scope) else self.no('a global pointer')
@@ -1069,17 +1035,72 @@ class Unit:
         if RUN and x[0] == 'call':
             f = self.callee(x)
             if self.real(f.to).kind != 'ptr': self.no('a number becomes a pointer')
+            pre, y = self.hold(f, x)
+            if pre: return f'{{ {pre} {self.store(var, vt, y)} }}'
             if 'text' in f.notes and 'count' not in f.notes: self.length_as(vt, x, 'l_'); return f'{{ {var} = {self.g(x)}; {var}__n = {var} ? __builtin_strlen({var}) + 1 : 0; }}'
         if x[0] == 'call':
             f = self.callee(x)
             if 'owned' not in f.notes and 'from' not in f.notes: self.no('a function that returns a borrowed pointer')
-            c = self.subst(f.notes.get('count', ('num', '1')), {n: a for (n, _), a in zip(f.params, x[2])})
+            c = self.subst(f.notes.get('count', ('num', '1')), self.as_sent(f, x[2]))
             if not self.pure(c): self.no('the length of the result depends on something with side effects')
-            after = self.real(f.to).to.kind != 'void' or any(y[0] == 'un' and y[1] == '*' for y in self.walk(c))      # *cap: known afterwards
+            after = self.late(f, c)
             n = f'(size_t)({self.g(c)})'; done = f'{var}__n = {var} ? {self.length_as(vt, x, "l_")} : 0;'
             return f'{{ size_t l_; {"" if after else f"l_ = {n}; "}{var} = {self.g(x)}; {f"l_ = {var} ? {n} : 0; " if after else ""}{done} }}'
         if not self.pure(x): self.no('a pointer from an expression with side effects')
         return f'{{ size_t l_ = {self.length_as(vt, e)}; {var} = {self.g(e)}; {var}__n = l_; }}'
+    def as_sent(self, f, args):
+        """What the parameters are, in the words of the caller. A number is what is left of it in the type of the parameter."""
+        out = {}
+        for (n, t), a in zip(f.params, args):
+            t = self.real(t); out[n] = a
+            if t.kind != 'int': continue
+            k = self.strip(a)
+            if k[0] == 'num' and t.text == 'int' and k[1].isdigit() and len(k[1]) < 4: continue
+            if k[0] in ('id', 'mem', 'at', 'call', 'cast') and self.real(self.typ(a)).text == t.text: continue
+            out[n] = ('cast', T('int', text=t.text), a)
+        return out
+    def late(self, f, c): return self.real(f.to).to.kind != 'void' or any(y[0] == 'un' and y[1] == '*' for y in self.walk(c))      # *cap: known afterwards
+    def hold(self, f, x):
+        """The length of a result is worked out after the call. What it depends on gets a name before, if the call could change it."""
+        c = f.notes.get('count'); pre, out = [], []
+        if not c or not self.late(f, c): return '', x
+        names = self.names_only(c)
+        for (n, p), a in zip(f.params, x[2]):
+            if n in names and not self.still(a):
+                t = self.real(self.typ(a)); p = self.real(p)
+                if t.kind not in ('int', 'ptr') or p.kind != t.kind: self.no(f'the length of the result depends on {n}, which the call may change: put it in a variable first')
+                self.temps += 1; h = f'h{self.temps}_'
+                if t.kind == 'int': q = f'{p.text} {h} = {self.g(a)};'; t = T('int', text=p.text)
+                else: q = self.store(h, T('ptr', t.to), a); t = T('ptr', t.to); q = f'{self.show(t, h)} = 0; __attribute__((unused)) size_t {h}__n = 0; {q}'; self.tempcall[h] = self.strip(a)
+                self.scope[-1][h] = t; pre.append(q); a = ('id', h)
+            out.append(a)
+        return ' '.join(pre), ('call', x[1], out)
+    def own_local(self, n): t = next((s[n] for s in reversed(self.scope) if n in s), None); return t is not None and 'static' not in t.notes and n not in self.aimed
+    def still(self, e):
+        """The same after a call, whatever the call does: nobody else has a pointer to what is read here."""
+        e = self.strip(e); k = e[0]
+        if k in ('num', 'chr', 'str', 'sizeT', 'sizeE'): return True
+        if k == 'un' and e[1] == '&': return self.stands(e[2])
+        if k in ('id', 'mem', 'at') and self.real(self.typ(e)).kind == 'arr': return self.stands(e)
+        if k == 'id':
+            if any(e[1] in s for s in self.scope): return self.own_local(e[1])
+            return e[1] not in self.globals or self.real(self.globals[e[1]]).kind == 'int' and self.real(self.globals[e[1]]).const
+        if k == 'mem':
+            while e[0] == 'mem': e = self.strip(e[1])
+            return e[0] == 'id' and self.own_local(e[1])
+        if k in ('bin', 'cast', 'if') or k == 'un' and e[1] in '-+~!': return all(map(self.still, self.kids(e)))
+        return False
+    def stands(self, e):
+        """A place that is the same one after a call."""
+        e = self.strip(e); k = e[0]
+        if k == 'id': return True
+        if k == 'mem': return self.stands(e[1])
+        if k == 'at': return (self.stands(e[1]) if self.real(self.typ(e[1])).kind == 'arr' else self.still(e[1])) and self.still(e[2])
+        return k == 'un' and e[1] == '*' and self.still(e[2])
+    def kept(self, n):
+        """What the caller goes by has to mean the same to both."""
+        for k, what in (('count', 'the length of the result depends on something that changes'), ('gives', 'GIVES depends on something that changes')):
+            if k in n and self.names_only(n[k]) & (self.set_ids | self.aimed): self.no(what)
     def is_count(self, x):
         x = self.strip(x)
         if x[0] != 'mem': return []
@@ -1107,8 +1128,6 @@ class Unit:
             if RUN and c[0] == 'at' and a.kind == 'arr' and a.n and self.fold(a.n) is not None and self.ahead(e[2], str(self.fold(a.n))): return f'({g(e[1])})[(unsigned long long)({g(e[2])})]'
             if RUN and c[0] == 'at' and a.kind == 'arr' and a.n and self.fold(a.n) is not None: return f'({g(e[1])})[{self.ck(g(e[2]), str(self.fold(a.n)), key=("at", e))}]'
             if not self.pure(e[1]): self.no('indexes the result of something with side effects')
-            q = self.element(e) if self.real(self.typ(e)).kind == 'int' else None
-            if q: return q
             self.apart(e[1], e[2])
             if RUN and c[0] == "id" and (a.kind == "arr" and a.n and self.fold(a.n) is not None and not self.table(c) or a.kind == "ptr" and self.same_each(c)) and self.ahead(e[2], self.length(e[1])): return f'({g(e[1])})[(unsigned long long)({g(e[2])})]'
             return f'({g(e[1])})[{self.ck(g(e[2]), self.length(e[1]), key=("at", e))}]'
@@ -1117,9 +1136,6 @@ class Unit:
                 if not self.pure(e): self.no('a union in something with side effects')
                 return f"({self.need(g(self.subst(self.typ(e).notes['when'], self.sib(e))), 'when', e)}, {g(e[1])}.{e[2]})"
             t = self.typ(e); q = None if getattr(self, 'bare', False) else self.cached(e)
-            if q: return q
-            x = self.strip(e[1]); x = ('at', x[2], ('num', '0')) if x[0] == 'un' and x[1] == '*' else x
-            if x[0] == 'at' and self.real(t).kind == 'int' and self.pure(x): q = self.element(x, e[2])
             if q: return q
             if 'atmost' in t.notes and not RUN and not getattr(self, 'bare', False): return f'({{ {self.show(T(t.kind, t.to, t.text), "v_")} = {g(e[1])}.{e[2]}; ASSUME_(v_ <= {self.limit(e)}); v_; }})'
             return f'{g(e[1])}.{e[2]}'
@@ -1138,7 +1154,7 @@ class Unit:
                 if r[0] == 'id' and arg is None and not RUN: self.no('the address of a local variable, other than as an argument')
                 if r[0] not in ('id', 'at'): self.no('the address of something temporary')
                 if self.is_count(x) and arg != 'with' and norm(x) != getattr(self, 'regrows', None): self.no(f'the address of a length, {x[2]}')
-                if x[0] == 'mem' and {'atmost', 'grows'} & set(self.typ(x).notes) and norm(x) != getattr(self, 'regrows', None): self.no(f'the address of a limited number, {x[2]}')
+                if x[0] == 'mem' and 'atmost' in self.typ(x).notes and norm(x) != getattr(self, 'regrows', None): self.no(f'the address of a limited number, {x[2]}')
                 if x[0] == 'mem' and 'stays' in self.typ(x).notes: self.no(f'the address of {x[2]}, which STAYS')
                 if self.real(self.typ(x)).kind in ('ptr', 'arr'): self.no('the address of a pointer or array')
                 if RUN and self.tag_of(x): self.no(f'the address of {x[2]}, which says what is in a union')
@@ -1204,7 +1220,7 @@ class Unit:
             if RUN and not all(map(self.pure, args)) and any(not self.pure(a) and self.real(self.typ(a)).kind != 'struct' for a in args):
                 hs = [self.hoist(a) for a in args]; e = ('call', e[1], [h for _, h in hs]); hp = ' '.join(h for h, _ in hs if h)
                 if hp: return f'({{ {hp} {g(e)}; }})'
-            m = {n: a for (n, _), a in zip(f.params, args)}; pre, out = [], []
+            m = self.as_sent(f, args); pre, out = [], []
             for (_, t), a in zip(f.params, args): self.match(t, a)
             if RUN and self.known(e, 'free', 'realloc') and not self.null(args[0]) and self.isptr(args[0]) and self.real(self.real(self.typ(args[0])).to).text.startswith('system type'): self.no(f'{name}() of something that has its own way to end')
             for (n, t), a in zip(f.params, args):
@@ -1217,9 +1233,6 @@ class Unit:
                         if note == 'with': pre.append(self.need(g(c), 'with', (n, e)))
                 if 'below' in t.notes:
                     out.append(self.ck(g(a), g(self.subst(t.notes['below'], m)), key=('below', (n, e)))); continue
-                if 'in' in t.notes:                          # points into that array, so what is known of its elements holds
-                    o, w = self.origin(a), self.strip(self.subst(t.notes['in'], m))
-                    if not o or o[1] != w[2] or self.path(('mem', *o)) != self.path(w): self.no(f'{n} has to point into {w[2]}')
                 if self.real(t).kind != 'ptr':
                     if self.holds(t, 'ptr') and not RUN: self.no('a struct with pointers as an argument')
                     if RUN and self.isptr(a): self.no('a pointer where something else belongs')
@@ -1267,7 +1280,7 @@ class Unit:
                 r = f'REALLOC_({out[0]}, {self.length_as(self.KNOWN["free"].params[0][1], args[0], None if self.null(args[0]) else self.length(args[0]))}, {out[1]})'
             if 'gives' in f.notes:
                 c = self.subst(f.notes['gives'], {**m, 'it': ('id', 'v_')})
-                if self.pure(c):
+                if self.pure(c) and self.real(f.to).kind != 'ptr' and all(self.still(a) for (n, _), a in zip(f.params, args) if n in self.names_only(f.notes['gives'])):
                     self.scope.append({'v_': f.to}); r = f'({{ {self.show(f.to, "v_")} = {r}; ASSUME_({g(c)}); v_; }})'; self.scope.pop()
             return '(' + ', '.join(pre + [r]) + ')'
         self.no(k)
@@ -1322,7 +1335,7 @@ class Unit:
     def constant(self, e, most):
         """A written number that is no 0, and not above most. What else is constant GCC sees by itself, and drops the check."""
         e = self.strip(e); v = self.fold(e) if e[0] == 'num' else None; return v is not None and 0 < v <= most
-    def shrinks(self, t): t = self.real(t); return t.kind == 'struct' and any({'grows', 'stays'} & set(q.notes) or self.shrinks(q) for q in self.structs.get(t.text, {}).values())
+    def shrinks(self, t): t = self.real(t); return t.kind == 'struct' and any('stays' in q.notes or self.shrinks(q) for q in self.structs.get(t.text, {}).values())
     def thread(self, name, e):
         args = e[2]
         if name == TH.TIME: return 'par_time_()' if not args else self.no('time_ms() takes nothing')
@@ -1389,7 +1402,7 @@ class Unit:
             if op != '=': self.no('steps a pointer')
             return f'({{ {self.store(x[1], t, b)} {x[1]}; }})'
         if t.kind == 'arr': self.no('assigns an array')
-        if t.kind in ('struct', 'union') and self.shrinks(t): self.no('overwrites a number that may only grow (GROWS)')
+        if t.kind in ('struct', 'union') and self.shrinks(t): self.no('overwrites something that STAYS')
         if t.kind in ('struct', 'union') and self.holds(t, 'ptr'):
             y = self.strip(b)
             if y[0] == 'lit': return f'({{ {self.show(e2 := y[1])} v_ = {self.ginit(y[2])}; {self.fits(y[1], y[2])} {self.g(a)} = v_; }})'
@@ -1406,7 +1419,7 @@ class Unit:
         if n: return f'({self.lv(a)} = ({{ {self.show(T(t.kind, t.to, t.text), "w_")} = {self.g(b)}; {self.need(f"w_ <= {n}", "setmax", e)}; w_; }}))'
         return f'({self.lv(a)} {op} {self.g(b)})'
     def regrow(self, x, b, op):
-        """s->p = f(arena, .., &s->cap, ..): the pointer, and its length with it. What has to be true of them after that is asked by the prover alone ('regrow')."""
+        """s->p = f(arena, .., &s->cap, ..): the pointer, and its length with it. Whether they fit together is checked right after the call."""
         q = self.members(self.typ(x[1]))[x[2]]
         if RUN and op == '=' and 'text' in q.notes and 'owned' in q.notes:
             if 'count' in q.notes or not self.pure(x): self.no('OWNED TEXT with a COUNT, or in a place with side effects')
@@ -1415,22 +1428,24 @@ class Unit:
             if 'count' in q.notes or not self.static_text(b): self.no(f'{x[2]} is TEXT, so it may only point to "..." written in the program')
             if self.null(b) and 'opt' not in q.notes: self.no(f'null for {x[2]}, which has no OPT')
             return f'({self.lv(x)} = {self.g(b)})'
-        if RUN and op == '=' and not {'count', 'from', 'each', 'stays'} & set(q.notes) and not self.is_count(x):
+        if RUN and op == '=' and not {'count', 'from', 'stays'} & set(q.notes) and not self.is_count(x):
             if not self.pure(x): self.no('changes a pointer in a place with side effects')
             t = self.real(q); return f'({{ {self.show(T("ptr", t.to), "t_")} = 0; size_t t___n = 0; {self.store("t_", t, b)} {self.need(("!t_ || " if "opt" in q.notes else "") + "t___n >= 1", "fit", x)}; {self.lv(x)} = t_; }})'
-        self.hard.add(self.fn['name'])
         old = 'a pointer in memory can only change together with its length, in one assignment of the struct'
         q = self.members(self.typ(x[1]))[x[2]]; y = self.strip(b); n = self.strip(q.notes.get('count', ('num', '1')))
-        if op != '=' or y[0] != 'call' or 'from' not in q.notes or n[0] != 'id' or self.union(x) or {'each', 'opt', 'owned'} & set(q.notes): self.no(old)
+        if op != '=' or y[0] != 'call' or 'from' not in q.notes or n[0] != 'id' or self.union(x) or {'opt', 'owned'} & set(q.notes): self.no(old)
         self.regrown.add(self.strip(y[1])[1]); f = self.callee(y); m = {k: a for (k, _), a in zip(f.params, y[2])}; cap = ('mem', x[1], n[1])
         if 'from' not in f.notes or 'opt' in f.notes or not self.pure(x): self.no(old)
         if self.strip(q.notes['from']) != ('id', 'any') and norm(self.subst(f.notes['from'], m)) != norm(self.subst(q.notes['from'], self.sib(x))): self.no('memory from another arena than FROM says')
         if self.is_count(cap) != [x[2]] or sum(norm(a) == norm(('un', '&', cap)) for a in y[2]) != 1: self.no(old)
         if self.holds(self.real(q).to, 'ptr'): self.no('memory that is not cleared becomes something with pointers in it')
         self.regrows = norm(cap)
-        try: c = self.g(y)
+        try: t = T('ptr', self.real(q).to); c = f'{self.show(t, "t_")} = 0; size_t t___n = 0; {self.store("t_", t, y)}'
         finally: self.regrows = None
-        return f'({{ void *q_ = {c}; {self.lv(x)} = q_; }})'
+        out = [c, self.need(f't___n >= (size_t)({self.g(cap)})', 'fit', x) + ';']
+        for k, z in self.members(self.typ(x[1])).items():      # what may be at most as much as the length still is
+            if 'atmost' in z.notes and (k == n[1] or n[1] in self.names_only(z.notes['atmost'])): p = ('mem', x[1], k); out.append(self.need(f'{self.lv(p)} <= {self.limit(p)}', 'fitmax', p) + ';')
+        return f'({{ {" ".join(out)} {self.lv(x)} = t_; }})'
     def leaves(self, t, v, at, tags=None):
         """(place, member type, struct place, value) of every pointer in an initializer, and of every struct with pointers."""
         if v and v[0] == ([], ('num', '0')) and (len(v) == 1 or not RUN): v = v[1:]
@@ -1515,26 +1530,23 @@ class Unit:
                 n = self.fn['t'].notes
                 if 'owned' not in n and 'from' not in n: self.no('returns a pointer without OWNED')
                 x = self.strip(st[2])
-                if RUN and (not self.pure(x) or 'text' in n) and not self.null(x):
+                if self.null(x) and 'opt' not in n: self.no('returns null without OPT')
+                self.kept(n)
+                if RUN and ('gives' in n or (not self.pure(x) or 'text' in n) and not self.null(x)):
                     self.temps += 1; h = f'h{self.temps}_'; c = T('ptr', self.real(r).to); pre = self.store(h, c, x); self.scope[-1][h] = c; self.tempcall[h] = x; v = ('id', h); self.set_ids.discard(h)
-                    if 'gives' in n: self.no('GIVES about a pointer: put it in a variable first')
                     o = f'!{h} || ' if 'opt' in n else ''
                     if 'text' in n:
                         if not self.size1(c.to): self.no('text that is not char')
                         q = self.need(f'{o}({h} && __builtin_memchr({h}, 0, {h}__n))', 'str', x)
                     else: q = self.need(f'{o}{h}__n >= ' + (f"(size_t)({g(n['count'])})" if 'count' in n else '1'), 'retlen', x)
+                    if 'gives' in n: q += '; ' + self.need(g(self.subst(n['gives'], {'it': v})), 'gives', x)
                     return f'{{ {self.show(c, h)} = 0; size_t {h}__n = 0; {pre} {q}; return {h}; }}'
-                if 'count' in n and self.names_only(n['count']) & self.set_ids: self.no('the length of the result depends on something that changes')
-                if self.null(st[2]) and 'gives' in n:
-                    self.checks += 1; self.log[self.checks] = (*self.where, self.fn['name'], 'needs', 'null keeps the promise in GIVES', '', self.key('gives', st[2])); self.ours.add(self.checks); self.hard.add(self.fn['name'])
-                if self.null(st[2]): return 'return 0;' if 'opt' in n else self.no('returns null without OPT')
-                if 'gives' in n:                       # asked of the prover only: GCC has no part in it
-                    self.checks += 1; self.log[self.checks] = (*self.where, self.fn['name'], 'needs', 'what it returns keeps the promise in GIVES', '', self.key('gives', st[2])); self.ours.add(self.checks); self.hard.add(self.fn['name'])
+                if self.null(st[2]): return 'return 0;'
                 c = self.length_as(r, st[2]); return f'{{ {self.need(("!" + g(st[2]) + " || " if "opt" in n else "") + c + (f" >= (size_t)({g(n['count'])})" if 'count' in n else " >= 1"), "retlen", st[2])}; return {g(st[2])}; }}'
             if self.isptr(st[2]): self.no('returns a pointer as a number')
             self.match(r, st[2])
             if 'gives' in self.fn['t'].notes:
-                self.scope.append({'v_': r}); c = g(self.subst(self.fn['t'].notes['gives'], {'it': ('id', 'v_')})); self.scope.pop()
+                self.kept(self.fn['t'].notes); self.scope.append({'v_': r}); c = g(self.subst(self.fn['t'].notes['gives'], {'it': ('id', 'v_')})); self.scope.pop()
                 return f'{{ {self.show(r, "v_")} = {g(st[2])}; {self.need(c, "gives", st[2])}; return v_; }}'
             return f'return {g(st[2])};'
         if k == 'decl':
@@ -1562,10 +1574,6 @@ class Unit:
                     q = f'{self.show(bare, name)} = 0; __attribute__((unused)) size_t {name}__n = 0;'
                     self.scope[-1][name] = bare
                     if init: q += ' ' + self.store(name, bare, init)
-                    o = self.origin(init) if init and name in self.once else None
-                    if o:
-                        self.orig[name] = o
-                        if self.real(r.to).kind == 'struct' and self.strip(init)[0] == 'un': q += self.whole(name, r.to)
                 elif r.kind == 'struct' and self.holds(r, 'ptr'):
                     if RUN:
                         c = T(r.kind, r.to, r.text); q = f'{self.show(c, name)} = {{0}};'; self.scope[-1][name] = t if t.const else c
@@ -1590,9 +1598,6 @@ class Unit:
 
     def whole_number(self, e):
         e = self.strip(e); return e[0] in ('num', 'chr', 'sizeT', 'sizeE') or e[0] == 'id' and e[1] in self.enum or e[0] in ('bin', 'un', 'cast') and all(map(self.whole_number, self.kids(e)))
-    def whole(self, name, t):
-        self.copy[name] = 1; c = T(t.kind, t.to, t.text, True); self.scope[-1][name + '__v'] = c
-        return f' __attribute__((unused)) {self.show(c, name + "__v")} = ({name})[{self.ck("0", name + "__n", key=("whole", name))}]; ' + self.says(self.orig[name], ('id', name + '__v'))
     def main_args(self, f):
         if RUN and f['name'] == 'main' and len(f['t'].params) == 2 and self.real(f['t'].params[1][1]).kind == 'ptr' and f['t'].params[0][0] not in self.set_ids: f['t'].params[1][1].notes = {'count': ('id', f['t'].params[0][0])}
     def function(self, name):
@@ -1615,19 +1620,12 @@ class Unit:
             else: first.append(f'{u}{n}__n = {n} ? 1 : 0;' if 'opt' in t.notes else f'{u}{n}__n = 1;')
         facts = []
         for n, t in f['t'].params:
-            if 'in' in t.notes and n not in self.set_ids:
-                w = self.strip(t.notes['in']); self.orig[n] = (w[1], w[2])
-                if not self.origin(w): raise Refuse(f"@{f['file']}:{f['tok'].line}: nothing is known of what {n} points into")
-                facts.append(self.whole(n, self.real(t).to))
             for note, c in t.notes.items():
                 if note in ('below', 'with'): facts.append(f'ASSUME_({self.g(("bin", "<", ("id", n), c) if note == "below" else c)});')
         code = self.s(body)
         if f['stops']:                                     # callers count on it
             if any(x[0] == 'return' for x in self.walk(body)): self.no('returns from a _Noreturn function')
             code += f'\n{self.need("0")};'
-        for (p, ms), t in list(self.cache.items()):
-            o = self.real(self.scope[0][p]).to; fs = self.facts.get(self.real(o).text, {})
-            if len(ms) == 1 and ms[0] in fs and self.real(t).kind == 'int': facts.append(self.says((('at', ('id', p), ('num', '0')), ms[0]), ('mem', ('at', ('id', p), ('num', '0')), ms[0])))
         first += [f'__attribute__((unused)) {self.show(T(self.real(t).kind, self.real(t).to, t.text, True) if self.real(t).kind == "ptr" else T(t.kind, t.to, t.text, True), "___".join((p, *ms)))} = {p}->{".".join(ms)};' for (p, ms), t in self.cache.items()]
         later += facts; self.cache = None
         self.scope = [dict(f['t'].params)]; Owners(self, f).run(body)
@@ -2280,26 +2278,14 @@ HEAD = '''#define __count__(...)
 #define __owned__
 #define __opt__
 #define restrict
-#define __fact__(...)
 #define __below__(...)
 #define __guarded__(...)
 #define __with__(...)
 #define __gives__(...)
 #define __atmost__(...)
-#define __in__(...)
-#define __each__(...)
-#define __fills__(...)
 #define __fixed__
-#define __unique__(...)
-#define __adds__(...)
-#define __budget__(...)
-#define __sum__(...)
 #define __from__(...)
 #define __when__(...)
-#define __keeps__(...)
-#define __after__(...)
-#define __grows__
-#define __deep__
 #define __ends__
 #define __stays__
 #define __unsafe__
@@ -2398,25 +2384,3 @@ def convert(path, flags, part=False, ready=None, touch=()):
     for start, end, c in sorted(parts): text += u.text[at:start] + c; at = end
     tail = ''.join(f'\n__attribute__((constructor)) static void crust_start_{i}(void) {{ {q} }}' for i, q in enumerate(u.starts))
     return HEAD + text + u.text[at:] + tail, errors, u, done
-
-if __name__ == '__main__':
-    text, errors, u, done = convert(Path(sys.argv[1]), [a for a in sys.argv[3:] if a != '-v'])
-    for f, m in u.skipped:
-        if '-v' in sys.argv: print('skipped', f, m)
-    for e in errors: print('REFUSED', e)
-    if errors: raise SystemExit(1)
-    Path(sys.argv[2]).write_text(text, encoding='utf-8', newline='\n')
-    import tempfile
-    flags = [a for a in sys.argv[3:] if a != '-v']
-    with tempfile.TemporaryDirectory() as d:
-        r = subprocess.run(['gcc', '-c', '-DPROVE', '-fwrapv', '-fno-strict-aliasing', '-ftrivial-auto-var-init=zero', '-fmax-errors=0', *flags, '-fno-aggressive-loop-optimizations', '-fno-delete-null-pointer-checks', '-fno-builtin-malloc', '-fno-builtin-calloc', '-fno-builtin-free', sys.argv[2], '-o', d + '/x.o'], capture_output=True, text=True, encoding='utf-8')
-    left = sorted({int(x) for x in re.findall(r"call to '?.?fail_(\d+)", r.stderr)})
-    if r.returncode and not left: raise SystemExit(r.stderr[-3000:])
-    raw = {}
-    for k in left:
-        f, l, fn, kind, i, n = u.log[k]; raw.setdefault((f, l, fn), []).append((kind, re.sub(r"\s+", " ", i), re.sub(r"\s+", " ", n)))
-    for (f, l, fn), v in sorted(raw.items()):
-        for kind, i, n in dict.fromkeys(v): print(f'UNPROVED {f}:{l} [{fn}] ' + (f'{i[:150]} < {n[:110]}' if kind == 'index' else f'{i[:150]} <= {n[:110]}' if kind != 'needs' else f'{i[:230]}'))
-    facts = [(ty, m) for ty, f in u.facts.items() for m in f]; ext = sorted(n for n in u.used if not u.fns[n]['body'])
-    print(f'{u.checks} questions, {u.checks - len(left)} proved, {len(left)} not. Taken for granted: {len(facts)} facts about {", ".join(sorted({a for a, _ in facts}))}; {", ".join(ext)}')
-    raise SystemExit(1 if left else 0)

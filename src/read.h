@@ -15,13 +15,11 @@ enum kind_of_type { Y_NONE, Y_INT, Y_VOID, Y_PTR, Y_ARR, Y_STRUCT, Y_UNION, Y_FN
 struct type { int k, to, text, fixed, size, params, nparams, notes, nnotes, twin; };      /* fixed: const. twin: the same, but const */
 
 struct fn { int stops, name, t, tok, file, body, start, brace, end; };
-struct sum { int text, m, e, c, z; };
 
 LIST(toks, struct tok)
 LIST(nodes, struct node)
 LIST(types, struct type)
 LIST(fns, struct fn)
-LIST(sums, struct sum)
 
 struct num { int ok, neg; unsigned long long v; };      /* a whole number, if it is known */
 LIST(nums, struct num)
@@ -40,21 +38,21 @@ LIST(ends, struct end)
 LIST(parts, struct part)
 struct owner {
     struct shapes sets; struct ints pool;
-    struct map own, types, fixed, lend, firm, into, set_ids;      /* fixed: static variables */
+    struct map own, types, fixed, lend, firm, into, set_ids, aimed;      /* fixed: static variables. aimed: variables that something may point to */
     struct map touch, loose, borrows;      /* of the whole file: functions */
     struct ints vis; struct states brk, cont; size_t brk0, cont0; struct jumps jumps, entries; struct ends ends;
     int fn, w, trace;                 /* the function, the statement */
 };
 
 /* ---- the C that is written out, with its checks (write.h) */
-struct check { int file, line, kind, i, n, key, name, node; };      /* kind: K_NEEDS and so on. i, n: words. key, name, node: what the prover is asked about it */
-struct once { int path, name, t, known; };      /* s->a.b is read once, into s___a___b */
+struct check { int file, line, kind, i, n, key, name, node; };      /* kind: K_NEEDS and so on. i, n: words. key, name, node: what it is about */
+struct once { int path, name, t; };      /* s->a.b is read once, into s___a___b */
 LIST(checks, struct check)
 LIST(onces, struct once)
 struct writer {
     struct checks log; struct onces cache;
-    struct map steady, single, tables, copy, own, from, temps, moved, hard, regrown;      /* own, from: the struct and the member that a variable points into. temps: the call that a temporary comes from */
-    struct ints ours, starts, asked;  /* asked: the questions before a loop without checks */
+    struct map steady, tables, temps, moved, regrown;      /* temps: the call that a temporary comes from */
+    struct ints starts, asked;  /* asked: the questions before a loop without checks */
     struct map race, workers; struct ints calls, parallels; int sent;      /* race: what a function does that no thread may do. workers: what parallel() runs, and where. calls: who, whom, who, whom... parallels: the functions that parallel() needs, before the one it is in; the first `sent` are written */
     int on, stable, bare, inside, regrows, loop, h, file, line, fixed;      /* loop: its variable, while the copy without checks is written */
 };
@@ -66,7 +64,7 @@ struct reader {
     struct text msg;
     int bad, why, dead, deep;         /* an error: why it is. dead: the whole file is given up */
     struct map typedefs, structs, fn, consts, globals, enums, enumt, inside, outside, mine_static, hasinit, values;
-    struct shapes shapes; struct fns fns; struct nums nums; struct sums sums, facts;
+    struct shapes shapes; struct fns fns; struct nums nums;
     struct ints odd, skipped;         /* skipped: file, why, file, why... */
     struct map mine, vec;
     int anon, threaded;

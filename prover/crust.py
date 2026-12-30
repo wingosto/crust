@@ -9,7 +9,7 @@ import os, re, subprocess, sys, tempfile
 os.environ['CRUST_RUN'] = '1'
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
-import strict2, prover
+import strict2
 import threads as TH
 from strict2 import norm
 
@@ -18,7 +18,6 @@ FLAGS = r'-(O[0123sz]|std=(gnu|c)\w+|[IDU].+|W(?!l,|a,|p,)[\w=+-]*|w|g\w*|pedant
 SAFE = ['-fwrapv', '-fno-strict-aliasing', '-ftrivial-auto-var-init=zero', '-fno-delete-null-pointer-checks', '-fno-aggressive-loop-optimizations', '-fno-ivopts', '-fsanitize=float-cast-overflow,bool', '-fsanitize-trap=float-cast-overflow,bool'] + ([] if os.name == 'nt' else ['-fstack-clash-protection'])
 # GCC 13 and older only warn about these, and so do newer ones with -std=gnu89 or -Wno-...: a function that is not declared would return an int, also when it is a pointer
 STRICT = [f'-Werror={x}' for x in ('implicit-function-declaration', 'implicit-int', 'int-conversion', 'incompatible-pointer-types')]
-SPECIAL = {'each', 'fixed', 'unique', 'adds', 'fills', 'budget', 'deep', 'in', 'after', 'keeps'}
 STOP = '''#define CRUST_TEXT2_(x) #x
 #define CRUST_TEXT_(x) CRUST_TEXT2_(x)
 extern int crust_flush_(void *) __asm__(CRUST_TEXT_(__USER_LABEL_PREFIX__) "fflush"); extern int crust_write_(int, const void *, __SIZE_TYPE__) __asm__(CRUST_TEXT_(__USER_LABEL_PREFIX__) "write");
@@ -51,9 +50,6 @@ def agree(a, b):
 def sig(u, f):
     t = f['t']; notes = lambda n: sorted((k, repr(norm(v)) if isinstance(v, tuple) else '') for k, v in n.items() if k != 'unsafe')
     return repr([(repr(norm(u.real(q))), notes(q.notes)) for _, q in t.params] + [repr(norm(u.real(t.to))), notes(t.notes)])
-def special(u):
-    def has(t): return SPECIAL & set(t.notes)
-    return bool(u.sums) or any(has(f['t']) or any(has(q) for _, q in f['t'].params) for f in u.fns.values() if f['body']) or any(has(q) for z in u.structs.values() for q in z.values())
 
 def read(job):
     """One file: its C with checks, what is wrong, what is trusted."""
@@ -61,7 +57,7 @@ def read(job):
     try: text, errors, u, done = strict2.convert(path, flags, ready=ready, touch=touch or ())
     except strict2.Refuse as x: return {'path': path, 'errors': [str(x)], 'trusted': [], 'needs': {}, 'has': {}, 'log': {}, 'voids': ()}
     except SystemExit as x: return {'path': path, 'errors': ['the C compiler says: ' + str(x)[-1500:]], 'trusted': [], 'needs': {}, 'has': {}, 'log': {}, 'voids': ()}
-    out = {'path': path, 'errors': errors, 'text': text, 'log': {}, 'proved': set(), 'trusted': [f'{n}() in {path.name}: UNSAFE' for n in u.trusted], 'needs': {}, 'has': {n: sig(u, f) for n, f in u.fns.items() if f['body']}, 'unsafe': set(u.trusted), 'touch': u.touch, 'loose': u.loose, 'race': u.race, 'calls': u.calls, 'workers': u.workers,
+    out = {'path': path, 'errors': errors, 'text': text, 'log': {}, 'trusted': [f'{n}() in {path.name}: UNSAFE' for n in u.trusted], 'needs': {}, 'has': {n: sig(u, f) for n, f in u.fns.items() if f['body']}, 'unsafe': set(u.trusted), 'touch': u.touch, 'loose': u.loose, 'race': u.race, 'calls': u.calls, 'workers': u.workers,
            'globals': {n: whole(u, u.globals[n]) for n in u.inside_}, 'outside': {n: whole(u, u.globals[n]) for n in u.outside - u.inside_}, 'forms': {n: whole(u, f['t']) for n, f in u.fns.items() if n in u.used or f['body']}}
     if errors: return out
     out['borrows'] = u.borrows; out['regrown'] = u.regrown; voids = {n for n in u.used if not u.fns[n]['body'] and 'from' in u.fns[n]['t'].notes and u.real(u.real(u.fns[n]['t'].to).to).kind == 'void'}; out['voids'] = voids
@@ -70,26 +66,6 @@ def read(job):
         if u.fns[n]['body']: continue
         if 'unsafe' in u.fns[n]['t'].notes: out['trusted'].append(f'{n}(), used in {path.name}: UNSAFE')
         else: out['needs'][n] = sig(u, u.fns[n])
-    names = sorted(n for n in done if n not in u.refused); hard = names if special(u) else [n for n in names if n in u.hard]
-    ok, stopped = {}, []
-    if hard:
-        prover.U_ = (text, errors, u, done); u.sizes = {}
-        for n in hard:
-            why = []
-            for fine in (False, True):
-                try: _, res, _, w, _ = prover.work((n, fine))
-                except (KeyError, AttributeError, TypeError, ValueError, IndexError, AssertionError) as x: res, w = {}, f'{path.name}: the prover does not understand this'
-                why.append(w)
-                for k, v in res.items(): ok[k] = ok.get(k, False) or v
-            if all(why): out['errors'].append(f'{why[0]}  [{n}: this has to be proved, and the prover stops here]')
-        asked = {v[-1] for v in u.log.values()}
-        for k, v in sorted(ok.items(), key=str):
-            if v or k[2] not in hard: continue
-            if k[3] in ('grows', 'regrow', 'each', 'fills', 'fixed', 'set', 'adds', 'after') or k not in asked and k[3] not in ('inner', 'elem', 'whole'): out['errors'].append(f'{k[0]}:{k[1]}: ' + {'grows': 'may get smaller, against GROWS', 'regrow': 'the new memory and its length may not fit together', 'each': 'values may not be below what EACH says'}.get(k[3], f'a promise ({k[3]}) that is not proved') + f'  [{k[2]}]')
-    for k in sorted(u.ours):
-        v = u.log[k]
-        if ok.get(v[-1]): out['proved'].add(k)          # asked of the prover alone, never a check
-        else: out['errors'].append(f'{v[0]}:{v[1]}: {v[4]}: not proved  [{v[2]}]')
     out['log'] = {k: (v[0], v[1], v[2], v[-1][3] if v[-1] else 'end', re.sub(r'\s+', ' ', v[4])) for k, v in u.log.items()}
     return out
 
@@ -99,7 +75,7 @@ def compile_(job):
     f, d, flags, make = job; flags = [x for x in flags if x[:2] not in ('-D', '-U')]      # used already
     stem = Path(d) / f"{f['path'].stem}_{abs(hash(str(f['path'])))}"
     def source(kind):
-        z = [f'#define fail_{k}() ((void)0)' if k in f['proved'] else f'#define fail_{k}() crust_stop("{message(v)}")' if kind == 'run' else f'#define fail_{k}() ({{ extern __attribute__((noreturn, cold, error("unproved"))) void left_{k}(void); left_{k}(); }})' for k, v in f['log'].items()]
+        z = [f'#define fail_{k}() crust_stop("{message(v)}")' if kind == 'run' else f'#define fail_{k}() ({{ extern __attribute__((noreturn, cold, error("unproved"))) void left_{k}(void); left_{k}(); }})' for k, v in f['log'].items()]
         q = Path(f'{stem}.{kind}.c'); q.write_text('#define CRUST\ntypedef __SIZE_TYPE__ size_t;\nvoid *calloc(__SIZE_TYPE__, __SIZE_TYPE__);\n' + STOP + '\n'.join(z) + '\n' + f['text'], encoding='utf-8', newline='\n'); return str(q)
     r = gcc(['-c', *(x for x in flags if x[:2] not in ('-w', '-W')), *SAFE, *STRICT, '-Werror=format', '-Wno-format-truncation', '-Wno-format-overflow', '-Wno-format-zero-length', '-Wno-format-extra-args', '-fmax-errors=0', source('list'), '-o', f'{stem}.l.o']); left = {int(x) for x in re.findall(r"call to '?.?left_(\d+)", r.stderr)}
     real = [l for l in r.stderr.splitlines() if re.search(r'error: ', l) and not re.match(r'\s*\d*\s*\|', l) and not re.search(r"call to '?.?left_\d+", l)]

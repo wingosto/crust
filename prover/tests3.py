@@ -366,6 +366,27 @@ R|={'whole_global':m(SUM%('g','g'),NP+'static struct ns g = (struct ns){two, 500
 'one_value':m('int *q = (int *){two}; printf("%d\\n", *q);',NP),'one_value_given':m('struct np b = {two}; b = (struct np){(int *){two}}; printf("%d\\n", *b.x);',NP),'one_value_call':m('int (*f)(int) = (int (*)(int)){one}; printf("%d\\n", f(1));'),
 'atomic_param':m('',"int fa(_Atomic int a) { return a; }"),
 'shared_param':m('',"int fs(struct sh a) { return a.limit; }")}
+# What a function says of its result: asked where it is made, and gone by with what the function really got.
+MK='int *mk(int k, int *q) OWNED OPT COUNT(k) { *q = 9; return calloc(k, sizeof(int)); } struct kn { int n, z; }; '
+USE='int *p OWNED OPT = %s; if (p) printf("%%d\\n", p[%s]); free(p);'
+AR='struct ar { int mem[64]; }; struct vv { int *p FROM(a) COUNT(cap); size_t n ATMOST(cap), cap; struct ar *a; }; int *grab(struct ar *a, size_t *cap, size_t n, size_t say) FROM(a) COUNT(*cap) UNSAFE { (void)n; *cap = say; return a->mem; } '
+GR='struct ar a = {0}; struct vv s = {a.mem, %s, 9, &a}; s.p = grab(s.a, &s.cap, 4, %s); printf("%%d\\n", s.p[%s]);'
+G|={'result_same':(m('int k = 3; '+USE%('mk(k, &k)','2'),MK),'0'),'result_member':(m('struct kn s = {3, 1}; '+USE%('mk(s.n, &s.n)','2'),MK),'0'),'result_other':(m('int k = 3, z = 0; '+USE%('mk(k, &z)','k - 1'),MK),'0'),
+'gives_pointer':(m('int a[2] = {5, 6}; printf("%d\\n", *big(a, 1));','int *big(int *p COUNT(2), int i) FROM(p) GIVES(*it > 0) { return &p[i]; } '),'6'),
+'regrow_fits':(m(GR%('1','9','8'),AR),'0')}
+S|={'result_moved':m('int k = 3; '+USE%('mk(k, &k)','one(5)'),MK),'result_moved_member':m('struct kn s = {3, 1}; '+USE%('mk(s.n, &s.n)','one(5)'),MK),'result_moved_global':m('g = 3; '+USE%('mk(g, &g)','one(5)'),MK+'static int g; '),
+'result_short':m('size_t n = 4294967296u + (size_t)argc + 3; '+USE%('ms(n)','n - 1'),'int *ms(int n) OWNED OPT COUNT(n) { return calloc(n, sizeof(int)); } '),
+'count_short':m('int *p OWNED OPT = calloc(70000, 4); if (!p) return 1; printf("%d\\n", pk(p, 65534 + argc, 100000000)); free(p);','int pk(int *p COUNT(n), short n, int i) { return p[i]; } '),
+'count_sign':m('int a[4] = {0}; printf("%d\\n", pk(a, 3, one(999)));','int pk(int *p COUNT((n - 5) / 2 > 100 ? 1000 : 1), size_t n, int i) { return p[i]; } '),
+'with_short':m('static int a[70000]; printf("%d\\n", a[0] + in(70000, 40000 + argc));','int in(int n, short i WITH(i >= 0 && i < n)) { return n + i; } '),
+'gives_moved':m('int k = argc + 7; static int a[10]; int i = low(k, &k); if (i < k) a[0] = 1; printf("%d\\n", a[i * 100]);','int low(int k, int *q) GIVES(it < k) { *q = 1; return 5; } '),
+'gives_pointer_not':m('int a[2] = {5, 0}; printf("%d\\n", *big(a, 1));','int *big(int *p COUNT(2), int i) FROM(p) GIVES(*it > 0) { return &p[i]; } '),
+'gives_null':m('int *p OWNED OPT = no(3); free(p);','int *no(int n) OWNED OPT COUNT(n) GIVES(it != 0) { return 0; } '),
+'regrow_atmost':m(GR%('9','3','0'),AR),'regrow_past':m(GR%('1','4','one(5)'),AR)}
+R|={'result_changes':m(USE%('ms(9)','8'),'int *ms(int n) OWNED OPT COUNT(n) { n = 2; return calloc(n, sizeof(int)); } '),
+'result_aimed':m(USE%('ms(9)','8'),'int *ms(int n) OWNED OPT COUNT(n) { int *q = &n; *q = 2; int *p OWNED OPT = calloc(n, sizeof(int)); return p; } '),
+'gives_changes':m('static int a[10]; printf("%d\\n", a[low(9)]);','int low(int k) GIVES(it < k) { k = 1000; return 900; } '),
+'gone_grows':m('','struct gg { int n GROWS; }; '),'gone_fact':m('','struct gg { const int *v COUNT(n); int n; }; FACT(struct gg, v, e, e < n) '),'gone_in':m('','int gi(const int *v COUNT(3), const int *p IN(v)) { return *p + v[0]; } ')}
 if __name__=='__main__':
     J=[('good',n,s,w) for n,(s,w) in G.items()]+[('refuse',n,s,0) for n,s in R.items()]+[('stop',n,s,0) for n,s in S.items()]
     J=[j for j in J if not sys.argv[1:] or j[1] in sys.argv[1:]]

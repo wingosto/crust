@@ -63,7 +63,6 @@ static void show_node(const struct reader *r, int e)
 }
 static void show_set(const struct reader *r, const char *what TEXT, const struct map *m) { for (size_t i = 0; i < m->p.n; i++) if (m->p.v[i].k >= 0) { printf("%s ", what); show_word(r, m->p.v[i].k); putchar('\n'); } }
 static void show_types(const struct reader *r, const char *what TEXT, const struct map *m) { for (size_t i = 0; i < m->p.n; i++) if (m->p.v[i].k >= 0) { printf("%s ", what); show_word(r, m->p.v[i].k); putchar(' '); show_type(r, m->p.v[i].v); putchar('\n'); } }
-static void show_sum(const struct reader *r, const char *what TEXT, struct sum s) { printf("%s ", what); show_word(r, s.text); putchar(' '); show_word(r, s.m); putchar(' '); show_word(r, s.e); putchar(' '); show_node(r, s.c); putchar(' '); show_node(r, s.z); putchar('\n'); }
 static void show(struct reader *r, int after)      /* after: the words of system headers were compared before */
 {
     static const char kinds[] = "nscio e";
@@ -83,8 +82,6 @@ static void show(struct reader *r, int after)      /* after: the words of system
     show_set(r, "const", &r->consts); show_set(r, "inside", &r->inside); show_set(r, "outside", &r->outside); show_set(r, "static", &r->mine_static); show_set(r, "hasinit", &r->hasinit); show_set(r, "vec", &r->vec);
     for (size_t i = 0; i < r->enums.p.n; i++) { struct pair p = r->enums.p.v[i]; struct num x = r->nums.v[p.v]; printf("enum "); show_word(r, p.k); printf(" %s%llu\n", x.neg ? "-" : "", x.v); }
     for (size_t i = 0; i < r->values.p.n; i++) { struct pair p = r->values.p.v[i]; printf("value "); show_word(r, p.k); putchar(' '); show_node(r, p.v); putchar('\n'); }
-    for (size_t i = 0; i < r->sums.n; i++) show_sum(r, "sum", r->sums.v[i]);
-    for (size_t i = 0; i < r->facts.n; i++) show_sum(r, "fact", r->facts.v[i]);
     for (size_t i = 0; i < r->fns.n; i++) {
         struct fn f = r->fns.v[i];
         printf("fn "); show_word(r, f.name); printf(" %d %d %d %d %d ", f.stops, f.start, f.body, f.brace, f.end); show_word(r, f.file); putchar(' '); show_type(r, f.t); putchar('\n');
@@ -222,9 +219,8 @@ static void show_code(struct reader *r, int after)
         for (size_t k = from; k < r->w.log.n; k++) { struct check c = r->w.log.v[k]; printf("? %d ", (int)k + 1); show_word(r, c.file); printf(":%d %d ", c.line, c.kind); show_word(r, c.i); printf(" | "); show_word(r, c.n); printf(" | "); show_word(r, c.key); putchar(' '); show_word(r, c.name); putchar(' '); show_node(r, c.node); putchar('\n'); }
     }
     for (size_t i = 0; i < r->w.starts.n; i++) { printf("start "); show_word(r, r->w.starts.v[i]); putchar('\n'); }
-    printf("ours"); for (size_t i = 0; i < r->w.ours.n; i++) printf(" %d", r->w.ours.v[i]);
-    struct map a = map_copy(&r->w.hard), b = map_copy(&r->w.regrown), c = map_copy(&r->used);
-    printf("\nhard"); show_sorted(r, a); printf("regrown"); show_sorted(r, b); printf("used"); show_sorted(r, c); show_threads(r);
+    struct map b = map_copy(&r->w.regrown), c = map_copy(&r->used);
+    printf("regrown"); show_sorted(r, b); printf("used"); show_sorted(r, c); show_threads(r);
 }
 /* ---- the whole file */
 static void show_file(const struct text *x, const struct text *run)

@@ -78,13 +78,13 @@ static int not_guarded(struct reader *r, int t)
     y.nnotes = (int)(r->tmp.n - from); y.notes = keep(r, from); y.twin = 0;
     return type_new(r, y);
 }
-static int shrinks(struct reader *r, int t)      /* a struct with a number that may only grow, or a pointer that stays */
+static int shrinks(struct reader *r, int t)      /* a struct with something that STAYS */
 {
     struct type y = ty(r, real(r, t));
     if (y.k != Y_STRUCT) return 0;
     struct members m = inside_of(r, y.text); int yes = 0;
     if (!deeper(r)) { r->deep--; return 0; }
-    for (int i = 1; !yes && i < m.n; i += 2) { int q = r->kids.v[m.at + i]; yes = noted(r, q, W_K_GROWS) || noted(r, q, W_STAYS) || shrinks(r, q); }
+    for (int i = 1; !yes && i < m.n; i += 2) { int q = r->kids.v[m.at + i]; yes = noted(r, q, W_STAYS) || shrinks(r, q); }
     r->deep--;
     return yes;
 }
@@ -140,11 +140,6 @@ static int tag_of(struct reader *r, int e)      /* the union that this member sa
     }
     return 0;
 }
-static int fact_of(const struct reader *r, int text, int m)      /* whether something is known of the member m. m 0: of any */
-{
-    for (size_t i = 0; i < r->facts.n; i++) if (r->facts.v[i].text == text && (!m || r->facts.v[i].m == m)) return 1;
-    return 0;
-}
 
 /* ---- checks */
 enum { K_NEEDS, K_INDEX, K_PAST };
@@ -165,7 +160,6 @@ static int need(struct reader *r, int c, const char *key TEXT, int name, int nod
     int k = check_add(r, (struct check){.kind = K_NEEDS, .i = c, .name = name, .node = node}, key), id = number_of(r, k);
     return FILL("NEED_($, $)", c, id);
 }
-static void hard(struct reader *r) { if (!r->bad) map_set(&r->w.hard, r->fns.v[r->o.fn].name, 1); }
 
 /* ---- lengths and pointers in a struct that nothing changes: read once, before everything else */
 static int scope_first(const struct reader *r, int name)      /* a parameter */
@@ -203,42 +197,14 @@ static int cached(struct reader *r, int e)      /* its name, or 0 */
     for (int z = strip(r, e); nd(r, z).k == E_MEM || nd(r, z).k == E_AT; z = strip(r, nd(r, z).a)) if (in_union(r, z)) return 0;      /* only there while its WHEN holds */
     struct way p = way(r, e);
     if (r->bad || !p.n) return 0;
-    int t = typ(r, e), k = r->bad ? 0 : real_kind(r, t), obj = to_of(r, scope_first(r, p.var));
+    int t = typ(r, e), k = r->bad ? 0 : real_kind(r, t);
     if (k != Y_PTR && k != Y_INT) return 0;
-    int fixed = ty(r, obj).fixed && fact_of(r, real_text(r, obj), 0);
-    if (!fixed && !(k == Y_PTR && ty(r, t).nnotes) && !is_count(r, e)) return 0;
+    if (!(k == Y_PTR && ty(r, t).nnotes) && !is_count(r, e)) return 0;
     for (size_t i = 0; i < r->w.cache.n; i++) if (r->w.cache.v[i].path == p.path) { r->w.cache.v[i].t = t; return p.name; }
-    int known = p.n == 1 && fact_of(r, real_text(r, obj), p.first);
-    onces_add(&r->w.cache, (struct once){p.path, p.name, t, known});
+    onces_add(&r->w.cache, (struct once){p.path, p.name, t});
     return p.name;
 }
-struct origin { int own, m; };      /* the struct and the member of the constant array with facts that something points into */
-static struct origin origin(struct reader *r, int e)
-{
-    struct origin none = {0}; struct node n = snd(r, e);
-    if (r->bad) return none;
-    if (n.k == E_ID) { int a = map_get(&r->w.own, n.s), b = map_get(&r->w.from, n.s); return a < 0 ? none : (struct origin){a, b}; }
-    if (n.k == E_BIN && n.s == W_ADD) return origin(r, n.a);
-    if (n.k == E_UN && n.s == W_AND) { struct node x = snd(r, n.a); return x.k == E_AT ? origin(r, x.a) : none; }
-    if (n.k != E_MEM || !r->w.on || !r->w.stable) return none;
-    struct way p = way(r, e);
-    if (r->bad || p.n != 1) return none;
-    int t = typ(r, n.a); struct members m = members(r, t);
-    if (r->bad) return none;
-    int obj = to_of(r, scope_first(r, p.var)); struct type q = ty(r, member(r, m, n.s));
-    return ty(r, obj).fixed && fact_of(r, real_text(r, t), n.s) && q.k == Y_PTR && ty(r, q.to).fixed ? (struct origin){n.a, n.s} : none;
-}
 static int length(struct reader *r, int e);
-static int element(struct reader *r, int a, int m)      /* an element of such an array, or its member m */
-{
-    struct node n = nd(r, a); struct origin o = origin(r, n.a); int b = id_of(r, n.a);
-    if (!o.own || r->bad || r->w.bare) return 0;
-    if (b && map_has(&r->w.copy, b) && is_zero(r, n.b)) return m ? FILL("$__v.$", b, m) : 0;
-    int t = typ(r, a), c = simple_type(r, t, 1);
-    apart(r, n.a, n.b);
-    int s = spelled_as(r, c, "v_"), x = code(r, n.a), i = code(r, n.b), l = length(r, n.a), q = ck(r, i, l, 0, "at", 0, a), d = m ? FILL(".$", m) : W_NONE;
-    return FILL("({ $ = ($)[$];  v_$; })", s, x, q, d);
-}
 
 /* ---- places that are written to */
 static int limit(struct reader *r, int e)      /* ATMOST of a member; 0: it has none */
@@ -271,7 +237,6 @@ static int place_code(struct reader *r, int e)
         if (in_union(r, z) && !pure(r, x)) no(r, "writes into a union");
         if (nd(r, z).k != E_MEM || r->bad) continue;
         int t = typ(r, z);
-        if (noted(r, t, W_K_GROWS)) hard(r);
         if (noted(r, t, W_STAYS)) wrong(r, "changes ", nd(r, z).s, ", which STAYS", 0, "");
     }
     int q = guards(r, x);
@@ -581,25 +546,139 @@ static int hoist_args(struct reader *r, int call, struct hoisted *out)      /* 0
     return !r->bad && out->pre;
 }
 static int all_pure(struct reader *r, int call) { struct node n = nd(r, call); for (int i = 0; i < n.n; i++) if (!pure(r, arg(r, n, i))) return 0; return 1; }
-static void arg_map(struct reader *r, int f, struct node call, struct map *m) { struct type y = ty(r, f); for (int i = 0; i < y.nparams; i += 2) { int a = arg(r, call, i / 2); if (a) map_set(m, r->kids.v[y.params + i], a); } }
+/* What the parameters are, in the words of the caller. A number is what is left of it in the type of the parameter. */
+static int sent(struct reader *r, int t, int a)
+{
+    if (r->bad || real_kind(r, t) != Y_INT) return a;
+    int to = real_text(r, t), k = snd(r, a).k;
+    if (k == E_NUM && to == W_INT) {
+        const char *s = word(&r->names, snd(r, a).s); int n = 0;
+        while (n < 4 && s[n] >= '0' && s[n] <= '9') n++;
+        if (n < 4 && !s[n]) return a;
+    }
+    if (k == E_ID || k == E_MEM || k == E_AT || k == E_CALL || k == E_CAST) { int q = typ(r, a); if (r->bad || real_text(r, q) == to) return a; }
+    return make(r, (struct node){.k = E_CAST, .t = plain(r, Y_INT, to), .a = a});
+}
+static void arg_map(struct reader *r, int f, struct node call, struct map *m)
+{
+    struct type y = ty(r, f);
+    for (int i = 0; i < y.nparams; i += 2) { int a = arg(r, call, i / 2); if (a) { a = sent(r, r->kids.v[y.params + i + 1], a); map_set(m, r->kids.v[y.params + i], a); } }
+}
+static int still(struct reader *r, int e);
+static int temp_of(struct reader *r, int t, int e, int *pre)      /* e in a temporary, for a pointer */
+{
+    int h = temp(r), c = pointer(r, t), p = store(r, h, c, strip(r, e));
+    scope_add(r, h, c); map_set(&r->w.temps, h, strip(r, e));
+    *pre = p;
+    return h;
+}
+static int late(struct reader *r, int f, int c)      /* whether the length c of a result can only be worked out after the call: *cap */
+{
+    struct ints all = {0}; int yes = real_kind(r, to_of(r, ty(r, f).to)) != Y_VOID;
+    walk(r, c, &all);
+    for (size_t i = 0; i < all.n; i++) { struct node y = nd(r, all.v[i]); yes |= y.k == E_UN && y.s == W_MUL; }
+    free(all.v);
+    return yes;
+}
+static int own_local(const struct reader *r, int n) { int t = scope_get(r, n); return t && !noted(r, t, W_STATIC) && !map_has(&r->o.aimed, n); }
+static int place_stands(struct reader *r, int e);
+static int still_(struct reader *r, int e)
+{
+    int x = strip(r, e); struct node n = nd(r, x);
+    if (r->bad) return 0;
+    if (n.k == E_NUM || n.k == E_CHR || n.k == E_STR || n.k == E_SIZET || n.k == E_SIZEE) return 1;
+    if (n.k == E_UN && n.s == W_AND) return place_stands(r, n.a);
+    if ((n.k == E_ID || n.k == E_MEM || n.k == E_AT) && kind_at(r, x) == Y_ARR) return place_stands(r, x);
+    if (n.k == E_ID) {
+        if (scope_get(r, n.s)) return own_local(r, n.s);
+        int g = map_get(&r->globals, n.s); struct type t = ty(r, g < 0 ? 0 : real(r, g));
+        return g < 0 || t.k == Y_INT && t.fixed;
+    }
+    if (n.k == E_MEM) { while (n.k == E_MEM) n = snd(r, n.a); return n.k == E_ID && own_local(r, n.s); }
+    if (n.k != E_BIN && n.k != E_CAST && n.k != E_IF && !(n.k == E_UN && (n.s == W_SUB || n.s == W_ADD || n.s == W_INV || n.s == W_NOT))) return 0;
+    int yes = 1;
+    for (int i = 0, k; yes && (k = kid(r, x, i)) >= 0; i++) yes = still(r, k);
+    return yes;
+}
+/* The same after a call, whatever the call does: nobody else has a pointer to what is read here. */
+static int still(struct reader *r, int e) { int yes = 0; if (deeper(r)) yes = still_(r, e); r->deep--; return yes && !r->bad; }
+static int place_stands(struct reader *r, int e)      /* a place that is the same one after a call */
+{
+    struct node n = snd(r, e);
+    while (n.k == E_MEM) n = snd(r, n.a);
+    if (n.k == E_ID) return 1;
+    if (n.k == E_AT) return (kind_at(r, n.a) == Y_ARR ? place_stands(r, n.a) : still(r, n.a)) && still(r, n.b);
+    return n.k == E_UN && n.s == W_MUL && still(r, n.a);
+}
+/* The length of a result is worked out after the call. What it depends on gets a name before, if the call could change it. */
+static struct hoisted hold(struct reader *r, int f, struct node call)
+{
+    struct hoisted h = {0}; int c = with_type(r, f, W_COUNT); struct map ns = {0}; struct ints pre = {0}, args = {0}; struct type y = ty(r, f);
+    if (r->bad || c <= 0 || !late(r, f, c)) return h;
+    names_only(r, c, &ns);
+    for (int i = 0; i < call.n && !r->bad; i++) {
+        int name = r->kids.v[y.params + 2 * i], to = r->kids.v[y.params + 2 * i + 1], a = arg(r, call, i);
+        if (map_has(&ns, name) && !still(r, a) && !r->bad) {
+            int t = typ(r, a), k = r->bad ? 0 : real_kind(r, t), v = 0, q = 0;
+            if (k != 0 && real_kind(r, to) != k) k = 0;
+            if (k == Y_INT) { v = temp(r); q = code(r, a); q = FILL("$ $ = $;", real_text(r, to), v, q); int z = plain(r, Y_INT, real_text(r, to)); scope_add(r, v, z); }
+            else if (k == Y_PTR) { v = temp_of(r, t, a, &q); int s = spelled(r, pointer(r, t), v); q = FILL("$ = 0; __attribute__((unused)) size_t $__n = 0; $", s, v, q); }
+            else { wrong(r, "the length of the result depends on ", name, ", which the call may change: put it in a variable first", 0, ""); break; }
+            ints_add(&pre, q);
+            a = leaf(r, E_ID, v);
+        }
+        ints_add(&args, a);
+    }
+    size_t from = r->tmp.n;
+    if (!r->bad && pre.n) {
+        for (size_t i = 0; i < args.n; i++) { int a = args.v[i]; ints_add(&r->tmp, a); }
+        call.at = keep(r, from); h.e = make(r, call);
+        for (size_t i = 0; i < pre.n; i++) { int a = pre.v[i]; ints_add(&r->tmp, a); }
+        h.pre = join(r, from, " ");
+    }
+    free(pre.v); free(args.v); map_free(ns);
+    return h;
+}
+static int gives_still(struct reader *r, int f, struct node call, int gives)      /* what GIVES depends on, is the same after the call */
+{
+    struct map ns = {0}; struct type y = ty(r, f); int yes = 1;
+    names_only(r, gives, &ns);
+    for (int i = 0; yes && i < call.n; i++) if (map_has(&ns, r->kids.v[y.params + 2 * i])) yes = still(r, arg(r, call, i));
+    map_free(ns);
+    return yes;
+}
+static void kept_one(struct reader *r, int f, int note, const char *why TEXT)
+{
+    struct map m = {0}; int e = with_type(r, f, note), moves = 0;
+    if (e <= 0) return;
+    names_only(r, e, &m);
+    for (size_t i = 0; i < m.p.n; i++) moves |= map_has(&r->o.set_ids, m.p.v[i].k) || map_has(&r->o.aimed, m.p.v[i].k);
+    map_free(m);
+    if (moves) no(r, why);
+}
+static void kept(struct reader *r, int f)      /* what the caller goes by has to mean the same to both */
+{
+    kept_one(r, f, W_COUNT, "the length of the result depends on something that changes");
+    kept_one(r, f, W_K_GIVES, "GIVES depends on something that changes");
+}
 static int store_call(struct reader *r, int var, int vt, int x)
 {
     struct node n = nd(r, x); int f = callee(r, x), last = 0;
     if (r->bad) return 0;
     last = intern(r, "l_");
     if (real_kind(r, ty(r, f).to) != Y_PTR) { no(r, "a number becomes a pointer"); return 0; }
+    struct hoisted h = hold(r, f, n);
+    if (h.pre) { int s = store(r, var, vt, h.e); return FILL("{ $ $ }", h.pre, s); }
+    if (r->bad) return 0;
     if (noted(r, f, W_TEXT) && !noted(r, f, W_COUNT)) { length_as(r, vt, x, last); int g = code(r, x); return FILL("{ $ = $; $__n = $ ? __builtin_strlen($) + 1 : 0; }", var, g, var, var, var); }
     if (!noted(r, f, W_OWNED) && !noted(r, f, W_FROM)) { no(r, "a function that returns a borrowed pointer"); return 0; }
-    int c = with_type(r, f, W_COUNT); struct map m = {0}; struct ints all = {0};
+    int c = with_type(r, f, W_COUNT); struct map m = {0};
     if (c <= 0) c = leaf(r, E_NUM, W_ONE);
     arg_map(r, f, n, &m);
     c = subst(r, c, &m);
     map_free(m);
     if (!pure(r, c)) no(r, "the length of the result depends on something with side effects");
-    int after = real_kind(r, to_of(r, ty(r, f).to)) != Y_VOID;
-    walk(r, c, &all);
-    for (size_t i = 0; i < all.n; i++) { struct node y = nd(r, all.v[i]); after |= y.k == E_UN && y.s == W_MUL; }      /* *cap: known afterwards */
-    free(all.v);
+    int after = late(r, f, c);
     int q = code(r, c), l = length_as(r, vt, x, last), g = code(r, x);
     if (after) return FILL("{ size_t l_; $ = $; l_ = $ ? (size_t)($) : 0; $__n = $ ? $ : 0; }", var, g, var, q, var, var, l);
     return FILL("{ size_t l_; l_ = (size_t)($); $ = $; $__n = $ ? $ : 0; }", q, var, g, var, var, l);
@@ -883,12 +962,6 @@ static int arg_code(struct reader *r, int e, int f, int i, const struct map *m, 
     if (r->bad) return 0;
     int below = with_type(r, t, W_K_BELOW);
     if (below > 0) { int x = code(r, a), n = subst(r, below, m); n = code(r, n); return ck(r, x, n, 0, "below", name, e); }
-    int in = with_type(r, t, W_K_IN);
-    if (in > 0) {      /* points into that array, so what is known of its elements holds */
-        int w = strip(r, subst(r, in, m)); struct origin o = origin(r, a); struct node z = nd(r, w); int same_way = o.own && z.k == E_MEM && o.m == z.s;
-        if (same_way) { int u = pairs_of(r, E_MEM, o.m, o.own, 0); struct way p = way(r, u), q = way(r, w); same_way = p.path == q.path; }
-        if (!same_way) { wrong(r, "", name, " has to point into ", z.s, ""); return 0; }
-    }
     if (k != Y_PTR) { if (is_ptr(r, a)) no(r, "a pointer where something else belongs"); return code(r, a); }
     int nothing = null(r, a), opt = noted(r, t, W_OPT), text = noted(r, t, W_TEXT), count = with_type(r, t, W_COUNT), own = noted(r, t, W_OWNED);
     if (noted(r, t, W_K_FIXED) && map_has(&r->lib, fname)) { if (!nothing) wrong(r, "", fname, "() needs NULL for ", name, " here"); return W_ZERO; }
@@ -975,7 +1048,7 @@ static int call_code(struct reader *r, int e)
             int v = intern(r, "v_"), it = intern(r, "it"), id = leaf(r, E_ID, v);
             map_set(&m, it, id);
             int c = subst(r, gives, &m);
-            if (pure(r, c)) { scope_open(r); scope_add(r, v, y.to); int s = spelled(r, y.to, v), g = code(r, c); x = FILL("({ $ = $; ASSUME_($); v_; })", s, x, g); scope_close(r); }
+            if (pure(r, c) && real_kind(r, y.to) != Y_PTR && gives_still(r, f, n, gives)) { scope_open(r); scope_add(r, v, y.to); int s = spelled(r, y.to, v), g = code(r, c); x = FILL("({ $ = $; ASSUME_($); v_; })", s, x, g); scope_close(r); }
         }
         for (size_t i = 0; i < pre.n; i++) { int p = pre.v[i]; ints_add(&r->tmp, p); }
         ints_add(&r->tmp, x);
@@ -1009,15 +1082,13 @@ static int at_code(struct reader *r, int e)
         return FILL("($)[$]", x, q);
     }
     if (!pure(r, n.a)) no(r, "indexes the result of something with side effects");
-    int q = kind_at(r, e) == Y_INT ? element(r, e, 0) : 0;
-    if (q) return q;
     apart(r, n.a, n.b);
     if (c.k == E_ID && (a.k == Y_ARR && size.ok && !is_table(r, strip(r, n.a)) || a.k == Y_PTR && same_each(r, n.a))) {
         int l = length(r, n.a);
         if (ahead(r, n.b, l)) { int x = code(r, n.a), i = code(r, n.b); return FILL("($)[(unsigned long long)($)]", x, i); }
     }
     int x = code(r, n.a), i = code(r, n.b), l = length(r, n.a);
-    q = ck(r, i, l, 0, "at", 0, e);
+    int q = ck(r, i, l, 0, "at", 0, e);
     return FILL("($)[$]", x, q);
 }
 static int member_code(struct reader *r, int e)
@@ -1031,10 +1102,6 @@ static int member_code(struct reader *r, int e)
         return FILL("($, $.$)", c, a, n.s);
     }
     int t = typ(r, e), q = r->bad || r->w.bare ? 0 : cached(r, e);
-    if (q) return q;
-    int x = strip(r, n.a); struct node z = nd(r, x);
-    if (z.k == E_UN && z.s == W_MUL) { x = pairs_of(r, E_AT, 0, z.a, leaf(r, E_NUM, W_ZERO)); z = nd(r, x); }
-    if (!r->bad && z.k == E_AT && real_kind(r, t) == Y_INT && pure(r, x)) q = element(r, x, n.s);
     if (q) return q;
     int a = code(r, n.a);
     return FILL("$.$", a, n.s);
@@ -1050,7 +1117,7 @@ static int address(struct reader *r, int x, int with)
     if (is_count(r, x) && !with && !again) wrong(r, "the address of a length, ", n.s, "", 0, "");
     int t = typ(r, x);
     if (r->bad) return 0;
-    if (n.k == E_MEM && (noted(r, t, W_K_ATMOST) || noted(r, t, W_K_GROWS)) && !again) wrong(r, "the address of a limited number, ", n.s, "", 0, "");
+    if (n.k == E_MEM && noted(r, t, W_K_ATMOST) && !again) wrong(r, "the address of a limited number, ", n.s, "", 0, "");
     if (n.k == E_MEM && noted(r, t, W_STAYS)) wrong(r, "the address of ", n.s, ", which STAYS", 0, "");
     int k = real_kind(r, t);
     if (k == Y_PTR || k == Y_ARR) no(r, "the address of a pointer or array");
@@ -1158,16 +1225,15 @@ static int regrow(struct reader *r, int x, int b, int op)      /* s->p = ... */
         int p = place_code(r, x), v = code(r, b);
         return FILL("($ = $)", p, v);
     }
-    if (plain_set && count < 0 && !noted(r, q, W_FROM) && !noted(r, q, intern(r, "each")) && !noted(r, q, W_STAYS) && !is_count(r, x)) {
+    if (plain_set && count < 0 && !noted(r, q, W_FROM) && !noted(r, q, W_STAYS) && !is_count(r, x)) {
         if (!pure(r, x)) no(r, "changes a pointer in a place with side effects");
         int temp_word = intern(r, "t_"), s = spelled(r, pointer(r, q), temp_word), st = store(r, temp_word, real(r, q), b), z = need(r, intern(r, opt ? "!t_ || t___n >= 1" : "t___n >= 1"), "fit", 0, x), p = place_code(r, x);
         return FILL("({ $ = 0; size_t t___n = 0; $ $; $ = t_; })", s, st, z, p);
     }
-    hard(r);
     static const char old[] = "a pointer in memory can only change together with its length, in one assignment of the struct";
     int y = strip(r, b), from = with_type(r, q, W_FROM); struct node c = nd(r, y), len = {0};
     if (count > 0) len = snd(r, count);
-    if (!plain_set || c.k != E_CALL || from < 0 || len.k != E_ID || in_union(r, x) || noted(r, q, intern(r, "each")) || opt || noted(r, q, W_OWNED)) { no(r, old); return 0; }
+    if (!plain_set || c.k != E_CALL || from < 0 || len.k != E_ID || in_union(r, x) || opt || noted(r, q, W_OWNED)) { no(r, old); return 0; }
     int called = id_of(r, c.a), f = callee(r, y);
     if (called) map_set(&r->w.regrown, called, 1);
     if (r->bad) return 0;
@@ -1187,10 +1253,20 @@ static int regrow(struct reader *r, int x, int b, int op)      /* s->p = ... */
     free(dep.v);
     if (!r->bad && holds(r, to_of(r, q), H_PTR)) no(r, "memory that is not cleared becomes something with pointers in it");
     r->w.regrows = cap;
-    int g = code(r, y);
+    int word = intern(r, "t_"), s = spelled(r, pointer(r, q), word), st = store(r, word, pointer(r, q), y);
     r->w.regrows = 0;
-    int p = place_code(r, x);
-    return FILL("({ void *q_ = $; $ = q_; })", g, p);
+    int l = code(r, cap), fits_in = FILL("t___n >= (size_t)($)", l); size_t from_here = r->tmp.n;
+    fits_in = need(r, fits_in, "fit", 0, x);
+    for (int i = 0; i < m.n && !r->bad; i += 2) {      /* what may be at most as much as the length still is */
+        int k = r->kids.v[m.at + i], most = with_type(r, r->kids.v[m.at + i + 1], W_K_ATMOST);
+        if (most <= 0 || k != len.s && !has_name(r, most, len.s)) continue;
+        int p = pairs_of(r, E_MEM, k, n.a, 0), a = place_code(r, p), most_code = limit(r, p), ok = FILL("$ <= $", a, most_code);
+        ok = need(r, ok, "fitmax", 0, p); ok = FILL(" $;", ok);
+        ints_add(&r->tmp, ok);
+    }
+    if (r->bad) { r->tmp.n = from_here; return 0; }
+    int rest = join(r, from_here, ""), p = place_code(r, x);
+    return FILL("({ $ = 0; size_t t___n = 0; $ $;$ $ = t_; })", s, st, fits_in, rest, p);
 }
 static int set_code(struct reader *r, int e)
 {
@@ -1216,7 +1292,7 @@ static int set_code(struct reader *r, int e)
         return FILL("({ $ $; })", s, z.s);
     }
     if (y.k == Y_ARR) no(r, "assigns an array");
-    if (y.k == Y_STRUCT && shrinks(r, t)) no(r, "overwrites a number that may only grow (GROWS)");
+    if (y.k == Y_STRUCT && shrinks(r, t)) no(r, "overwrites something that STAYS");
     if ((y.k == Y_STRUCT || y.k == Y_UNION) && holds(r, t, H_PTR)) {
         struct node l = snd(r, b);
         if (l.k == E_LIT) { int s = spelled(r, l.t, W_NONE), v = list_code(r, l), f = fits(r, l.t, l, 0), p = code(r, n.a); return FILL("({ $ v_ = $; $ $ = v_; })", s, v, f, p); }
@@ -1276,27 +1352,15 @@ static int whole_number(const struct reader *r, int e)
     if (n.k == E_ID) return map_has(&r->enums, n.s);
     return n.k == E_BIN ? whole_number(r, n.a) && whole_number(r, n.b) : (n.k == E_UN || n.k == E_CAST) && whole_number(r, n.a);
 }
-static int whole_copy(struct reader *r, int name, int t)      /* of an element that something is known of */
-{
-    int c = simple_type(r, t, 1), v = plus(r, name, "__v"), n = plus(r, name, "__n");
-    map_set(&r->w.copy, name, 1); scope_add(r, v, c);
-    int s = spelled(r, c, v), q = ck(r, W_ZERO, n, 0, "whole", name, 0);
-    return FILL(" __attribute__((unused)) $ = ($)[$]; ", s, name, q);
-}
-static int temp_of(struct reader *r, int t, int e, int *pre)      /* e in a temporary, for a pointer */
-{
-    int h = temp(r), c = pointer(r, t), p = store(r, h, c, strip(r, e));
-    scope_add(r, h, c); map_set(&r->w.temps, h, strip(r, e));
-    *pre = p;
-    return h;
-}
 static int return_pointer(struct reader *r, int e, int t, int f)      /* t: what the function f returns */
 {
-    int text = noted(r, f, W_TEXT), opt = noted(r, f, W_OPT), count = with_type(r, f, W_COUNT), gives = noted(r, f, W_K_GIVES), nothing = null(r, e);
+    int text = noted(r, f, W_TEXT), opt = noted(r, f, W_OPT), count = with_type(r, f, W_COUNT), gives = with_type(r, f, W_K_GIVES), nothing = null(r, e);
     if (!noted(r, f, W_OWNED) && !noted(r, f, W_FROM)) no(r, "returns a pointer without OWNED");
-    if ((!pure(r, e) || text) && !nothing) {
+    if (nothing && !opt) no(r, "returns null without OPT");
+    kept(r, f);
+    if (r->bad) return 0;
+    if (gives > 0 || (!pure(r, e) || text) && !nothing) {
         int pre = 0, h = temp_of(r, t, e, &pre), q = 0;
-        if (gives) no(r, "GIVES about a pointer: put it in a variable first");
         if (text) {
             if (!is_char(r, to_of(r, t))) no(r, "text that is not char");
             q = opt ? FILL("!$ || ($ && __builtin_memchr($, 0, $__n))", h, h, h, h) : FILL("($ && __builtin_memchr($, 0, $__n))", h, h, h);
@@ -1307,21 +1371,17 @@ static int return_pointer(struct reader *r, int e, int t, int f)      /* t: what
             q = opt ? FILL("!$ || $__n >= $", h, h, n) : FILL("$__n >= $", h, n);
             q = need(r, q, "retlen", 0, strip(r, e));
         }
+        if (gives > 0 && !r->bad) {
+            int it = intern(r, "it"), id = leaf(r, E_ID, h); struct map m = {0};
+            map_set(&m, it, id);
+            int c = subst(r, gives, &m);
+            map_free(m);
+            c = code(r, c); c = need(r, c, "gives", 0, strip(r, e)); q = FILL("$; $", q, c);
+        }
         int s = spelled(r, pointer(r, t), h);
         return FILL("{ $ = 0; size_t $__n = 0; $ $; return $; }", s, h, pre, q, h);
     }
-    if (count > 0) {
-        struct map m = {0}; int moves = 0;
-        names_only(r, count, &m);
-        for (size_t i = 0; i < m.p.n; i++) moves |= map_has(&r->o.set_ids, m.p.v[i].k);
-        map_free(m);
-        if (moves) no(r, "the length of the result depends on something that changes");
-    }
-    if (gives) {      /* asked of the prover only: GCC has no part in it */
-        int says = intern(r, nothing ? "null keeps the promise in GIVES" : "what it returns keeps the promise in GIVES");
-        if (nothing || !r->bad) { int k = check_add(r, (struct check){.kind = K_NEEDS, .i = says, .node = e}, "gives"); if (k) ints_add(&r->w.ours, k); hard(r); }
-    }
-    if (nothing) { if (!opt) no(r, "returns null without OPT"); return intern(r, "return 0;"); }
+    if (nothing) return intern(r, "return 0;");
     int l = length_as(r, t, e, 0), g = opt ? code(r, e) : 0, n = W_ONE;
     if (count > 0) { n = code(r, count); n = FILL("(size_t)($)", n); }
     int q = opt ? FILL("!$ || $ >= $", g, l, n) : FILL("$ >= $", l, n);
@@ -1337,6 +1397,7 @@ static int return_code(struct reader *r, int e)
     match(r, t, e);
     int gives = with_type(r, f, W_K_GIVES);
     if (gives <= 0 || r->bad) { int x = code(r, e); return FILL("return $;", x); }
+    kept(r, f);
     int v = intern(r, "v_"), it = intern(r, "it"), id = leaf(r, E_ID, v); struct map m = {0};
     map_set(&m, it, id);
     int c = subst(r, gives, &m);
@@ -1374,11 +1435,6 @@ static int var_code(struct reader *r, struct node v)
         if (!init) return q;
         int st = store(r, name, alone, init);
         q = FILL("$ $", q, st);
-        struct origin o = {0};
-        if (map_has(&r->w.single, name)) o = origin(r, init);
-        if (!o.own) return q;
-        map_set(&r->w.own, name, o.own); map_set(&r->w.from, name, o.m);
-        if (real_kind(r, y.to) == Y_STRUCT && snd(r, init).k == E_UN) { int w = whole_copy(r, name, y.to); q = FILL("$$", q, w); }
         return q;
     }
     if (y.k == Y_STRUCT && holds(r, rt, H_PTR)) {
@@ -1553,12 +1609,11 @@ static void write_begin(struct reader *r, int f)      /* after begin_fn */
 {
     struct writer *w = &r->w; struct ints all = {0}; struct map seen = {0}, before = {0}; struct type y = ty(r, r->fns.v[f].t);
     w->cache.n = 0; w->on = 1; w->bare = 0; w->inside = 0; w->regrows = 0; w->loop = 0; w->fixed = 0; w->asked.n = 0;
-    map_clear(&w->steady); map_clear(&w->single); map_clear(&w->copy); map_clear(&w->own); map_clear(&w->from);
+    map_clear(&w->steady);
     walk(r, r->fns.v[f].body, &all);
-    for (size_t i = 0; i < all.n; i++) { struct node x = nd(r, all.v[i]); if (x.k == S_VAR) { if (map_has(&before, x.s)) map_drop(&r->w.single, x.s); else if (!map_has(&r->o.set_ids, x.s)) map_set(&r->w.single, x.s, 1); map_set(&before, x.s, 1); } }
+    for (size_t i = 0; i < all.n; i++) { struct node x = nd(r, all.v[i]); if (x.k == S_VAR) map_set(&before, x.s, 1); }
     for (int i = 0; i < y.nparams; i += 2) {
         int n = r->kids.v[y.params + i], t = r->kids.v[y.params + i + 1];
-        map_drop(&r->w.single, n);
         if (real_kind(r, t) == Y_PTR && !noted(r, t, W_OPT) && !noted(r, t, W_COUNT) && !noted(r, t, W_OWNED) && !map_has(&r->o.set_ids, n) && !map_has(&before, n)) map_set(&r->w.steady, n, 1);
     }
     free(all.v); map_free(before);
@@ -1588,14 +1643,7 @@ static int function_code(struct reader *r, int f)
         ints_add(&first, q);
     }
     for (int i = 0; i < y.nparams && !r->bad; i += 2) {
-        int n = r->kids.v[y.params + i], t = r->kids.v[y.params + i + 1], in = with_type(r, t, W_K_IN); struct type q = ty(r, t);
-        if (in > 0 && !map_has(&r->o.set_ids, n)) {
-            struct node w = snd(r, in);
-            map_set(&r->w.own, n, w.a); map_set(&r->w.from, n, w.s);
-            if (!origin(r, in).own) { if (!r->bad) { at_fn(r, x); put(&r->msg, "nothing is known of what "); put(&r->msg, word(&r->names, n)); put(&r->msg, " points into"); stop(r); } break; }
-            int c = whole_copy(r, n, to_of(r, t));
-            ints_add(&later, c);
-        }
+        int n = r->kids.v[y.params + i], t = r->kids.v[y.params + i + 1]; struct type q = ty(r, t);
         for (int j = 0; j < q.nnotes; j += 2) {
             int k = r->kids.v[q.notes + j], c = r->kids.v[q.notes + j + 1];
             if (k != W_K_BELOW && k != W_K_WITH) continue;
@@ -1616,7 +1664,6 @@ static int function_code(struct reader *r, int f)
         struct once o = r->w.cache.v[i]; int k = real_kind(r, o.t), c = 0;
         if (k == Y_PTR) { struct type q = ty(r, real(r, o.t)); c = type_new(r, (struct type){.k = Y_PTR, .to = q.to, .text = ty(r, o.t).text, .fixed = 1}); } else c = simple_type(r, o.t, 1);
         int s = spelled(r, c, o.name);
-        if (o.known && k == Y_INT) ints_add(&later, W_NONE);
         s = FILL("__attribute__((unused)) $ = $;", s, o.path);
         ints_add(&first, s);
     }
@@ -1638,7 +1685,7 @@ static int function_code(struct reader *r, int f)
 }
 static void writer_free(struct writer w)
 {
-    map_free(w.steady); map_free(w.single); map_free(w.tables); map_free(w.copy); map_free(w.own); map_free(w.from); map_free(w.temps); map_free(w.moved); map_free(w.hard); map_free(w.regrown);
-    free(w.log.v); free(w.cache.v); free(w.ours.v); free(w.starts.v); free(w.asked.v);
+    map_free(w.steady); map_free(w.tables); map_free(w.temps); map_free(w.moved); map_free(w.regrown);
+    free(w.log.v); free(w.cache.v); free(w.starts.v); free(w.asked.v);
     map_free(w.race); map_free(w.workers); free(w.calls.v); free(w.parallels.v);
 }

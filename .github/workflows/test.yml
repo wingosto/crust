@@ -60,6 +60,9 @@ jobs:
       - name: Random attacks
         if: ${{ !cancelled() && runner.os != 'macOS' }}
         run: python ci.py attack.py 60 ${{ github.run_number }}
+      - name: Random attacks on what functions say of their results
+        if: ${{ !cancelled() && runner.os != 'macOS' }}
+        run: python ci.py attack_results.py 60 ${{ github.run_number }}
       - name: Random attacks on threads
         if: ${{ !cancelled() && runner.os != 'macOS' }}
         run: python ci.py attack_threads.py 60 ${{ github.run_number }}

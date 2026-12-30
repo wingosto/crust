@@ -30,8 +30,11 @@ It works as in Rust:
 | `WHEN(c)` | union member | May only be used while `c` is true. What `c` looks at changes only together with the whole struct. |
 | `UNSAFE` | function | Not checked, trusted, and always listed. Like `unsafe` in Rust. |
 
-`BELOW(n)` is short for `WITH(x < n)`. `GROWS`, `FACT`, `EACH` and the others in `include/notes.h` still work, but need the
-slow prover.
+`BELOW(n)` is short for `WITH(x < n)`. `GROWS`, `FACT`, `EACH` and some others needed a slow solver, which `crust` no longer
+has: using one is an error that says so.
+
+`COUNT` and `GIVES` on a function are checked where it returns, and the caller goes by them. So they cannot use a parameter
+that the function changes. An argument that the call itself may change is read once, before the call.
 
 ## The rules
 

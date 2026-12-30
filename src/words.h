@@ -31,10 +31,9 @@
     X(STRUCT, "struct", SPEC) X(UNION, "union", SPEC) X(ENUM, "enum", SPEC) X(VOLATILE, "volatile", SPEC) X(ATTRIBUTE, "__attribute__", SPEC | VECWORD) \
     X(ATTRIBUTE1, "__attribute", VECWORD) X(DECLSPEC, "__declspec", 0) X(ATOMIC, "_Atomic", 0) X(ASM2, "__asm__", 0) X(ASM, "asm", 0) X(ASSERT, "_Static_assert", 0) \
     X(N_COUNT, "__count__", NOTE | WITHARG) X(N_BELOW, "__below__", NOTE | WITHARG) X(N_WITH, "__with__", NOTE | WITHARG) X(N_GIVES, "__gives__", NOTE | WITHARG) X(N_ATMOST, "__atmost__", NOTE | WITHARG) \
-    X(N_IN, "__in__", NOTE | WITHARG) X(N_EACH, "__each__", NOTE | WITHARG) X(N_FILLS, "__fills__", NOTE | WITHARG) X(N_UNIQUE, "__unique__", NOTE | WITHARG) X(N_ADDS, "__adds__", NOTE | WITHARG) X(N_BUDGET, "__budget__", NOTE | WITHARG) \
-    X(N_FROM, "__from__", NOTE | WITHARG) X(N_WHEN, "__when__", NOTE | WITHARG) X(N_KEEPS, "__keeps__", NOTE | WITHARG) X(N_AFTER, "__after__", NOTE | WITHARG) X(N_INTO, "__into__", NOTE | WITHARG) X(N_GUARDED, "__guarded__", NOTE | WITHARG) \
-    X(N_OWNED, "__owned__", NOTE) X(N_OPT, "__opt__", NOTE) X(N_FIXED, "__fixed__", NOTE) X(N_GROWS, "__grows__", NOTE) X(N_DEEP, "__deep__", NOTE) X(N_ENDS, "__ends__", NOTE) X(N_STAYS, "__stays__", NOTE) X(N_UNSAFE, "__unsafe__", NOTE) X(N_TEXT, "__text__", NOTE) \
-    X(N_SUM, "__sum__", 0) X(N_FACT, "__fact__", 0) X(N_TAKE, "__take__", 0) \
+    X(N_FROM, "__from__", NOTE | WITHARG) X(N_WHEN, "__when__", NOTE | WITHARG) X(N_INTO, "__into__", NOTE | WITHARG) X(N_GUARDED, "__guarded__", NOTE | WITHARG) \
+    X(N_OWNED, "__owned__", NOTE) X(N_OPT, "__opt__", NOTE) X(N_FIXED, "__fixed__", NOTE) X(N_ENDS, "__ends__", NOTE) X(N_STAYS, "__stays__", NOTE) X(N_UNSAFE, "__unsafe__", NOTE) X(N_TEXT, "__text__", NOTE) X(N_GONE, "__gone__", NOTE) \
+    X(N_TAKE, "__take__", 0) \
     X(COUNT, "count", 0) X(WHEN, "when", 0) X(OWNED, "owned", 0) X(OPT, "opt", 0) X(TEXT, "text", 0) X(STAYS, "stays", 0) X(FROM, "from", 0) X(GUARDED, "guarded", 0) \
     X(BITS, "bits", 0) X(ATOM, "atomic", 0) X(INNER, "<inner>", 0) X(ANONYMOUS, "anonymous", 0) X(MUTEX, "struct mutex_", 0) X(CONDITION, "struct condition_", 0) \
     X(SIZEOF, "sizeof", VECWORD) X(IF, "if", 0) X(ELSE, "else", 0) X(WHILE, "while", 0) X(FOR, "for", 0) X(DO, "do", 0) X(SWITCH, "switch", 0) X(CASE, "case", 0) X(DEFAULT, "default", 0) \
@@ -51,7 +50,7 @@
     X(F_FREE, "free", KNOWNF) X(F_MALLOC, "malloc", KNOWNF) X(F_CALLOC, "calloc", KNOWNF) X(F_REALLOC, "realloc", KNOWNF) X(F_MEMCPY, "memcpy", KNOWNF) X(F_MEMMOVE, "memmove", KNOWNF) X(F_MEMCMP, "memcmp", KNOWNF) X(F_MEMSET, "memset", KNOWNF) \
     X(F_STRLEN, "strlen", KNOWNF) X(F_STRCMP, "strcmp", KNOWNF) X(F_PUTS, "puts", KNOWNF) X(F_PUTCHAR, "putchar", KNOWNF) X(F_GETCHAR, "getchar", KNOWNF) X(F_ABORT, "abort", KNOWNF) X(F_EXIT, "exit", KNOWNF) X(F_CTZ, "__builtin_ctz", KNOWNF) \
     X(F_FPRINTF, "fprintf", FORMATF) X(F_SNPRINTF, "snprintf", FORMATF) X(F_FSCANF, "fscanf", FORMATF) X(F_SSCANF, "sscanf", FORMATF) \
-    X(MAIN, "main", 0) X(ZEROED, "zero", 0) X(K_UNSAFE, "unsafe", 0) X(K_GROWS, "grows", 0) X(K_ATMOST, "atmost", 0) X(K_INTO, "into", 0) X(K_FIXED, "fixed", 0) X(K_ENDS, "ends", 0) X(K_WITH, "with", 0) X(K_BELOW, "below", 0) X(K_GIVES, "gives", 0) X(K_IN, "in", 0) \
+    X(MAIN, "main", 0) X(ZEROED, "zero", 0) X(K_UNSAFE, "unsafe", 0) X(K_ATMOST, "atmost", 0) X(K_INTO, "into", 0) X(K_FIXED, "fixed", 0) X(K_ENDS, "ends", 0) X(K_WITH, "with", 0) X(K_BELOW, "below", 0) X(K_GIVES, "gives", 0) \
     X(SIZE_T, "size_t", 0) X(PTRDIFF_T, "ptrdiff_t", 0) X(TIME_T, "time_t", 0) X(CLOCK_T, "clock_t", 0) X(T_FILE, "FILE", 0) X(UCHAR, "unsigned char", 0) X(SCHAR, "signed char", 0) \
     X(V_A, "a", 0) X(V_B, "b", 0) X(V_C, "c", 0) X(V_D, "d", 0) X(V_F, "f", 0) X(V_N, "n", 0) X(V_P, "p", 0) X(V_S, "s", 0) X(V_X, "x", 0) X(V_F0, "f_", 0) X(V_D0, "d_", 0) X(V_N0, "n_", 0) X(ONE, "1", 0) X(STAR, "[]*", 0)
 #define X(name, text, flags) W_##name,
