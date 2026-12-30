@@ -83,7 +83,7 @@ def types(path):
     def line(k, f):
         try: p(k + f()); return True
         except S.Refuse as e: p(f'{k}!{e}')
-        except (IndexError, RecursionError, KeyError, ValueError, TypeError, AttributeError): p(f'{k}!?')
+        except RecursionError: p(f'{k}!?')      # any other crash of the Python version is a mistake in it
     def fits(t, e): u.match(t, e); return 'ok'
     def look(e):
         p('E ' + node(e))

@@ -633,6 +633,7 @@ class Unit:
         a, b = flat(self.typ(e[2])), flat(self.typ(e[3])); x, y = self.real(a), self.real(b)
         if self.null(e[2]) and y.kind in ('ptr', 'func'): return b
         if self.null(e[3]) and x.kind in ('ptr', 'func') or x.kind not in ('ptr', 'func') and y.kind not in ('ptr', 'func'): return a
+        if not x.to or not y.to: self.no('the two sides of ? : are different kinds of pointers')
         p, q = self.real(x.to), self.real(y.to)
         if x.kind == y.kind == 'ptr' and 'void' in (p.kind, q.kind): return T('ptr', T('void', text='void', const=p.const or q.const))
         if x.kind != y.kind or not (x.kind == 'func' or p.kind == q.kind and (self.tsig(p.to) == self.tsig(q.to) and (p.kind == 'ptr' or norm(p.n) == norm(q.n)) if p.kind in ('ptr', 'arr') else p.text == q.text)): self.no('the two sides of ? : are different kinds of pointers')
@@ -670,6 +671,7 @@ class Unit:
             t = self.real(self.typ(e[1]))
             if t.kind != 'func': self.no('a call of something that is no function')
             return t.to
+        if f == '__take__' and not e[2]: self.no('TAKE of nothing')
         if f == '__take__': t = self.typ(e[2][0]); return T('fn', T(t.kind, t.to, t.text, False, t.n, t.params), params=[('p', T('void', text='void'))], notes={**t.notes, 'owned': 1})
         if not (f in self.fns and (self.fns[f]['body'] or RUN and 'unsafe' in self.fns[f]['t'].notes)):
             if RUN and f in FORMAT: return self.printf(e[2], f)

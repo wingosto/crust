@@ -483,7 +483,7 @@ static int callee(struct reader *r, int e)
         return y.to;
     }
     if (f == W_N_TAKE) {
-        if (!n.n) { give_up(r, "TAKE of nothing"); return 0; }
+        if (!n.n) { no(r, "TAKE of nothing"); return 0; }
         int t = typ(r, arg(r, n, 0));
         if (r->bad) return 0;
         struct type y = ty(r, t), to = {.k = y.k, .to = y.to, .text = y.text, .size = y.size, .params = y.params, .nparams = y.nparams}; size_t from = r->tmp.n;
