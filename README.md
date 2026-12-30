@@ -50,6 +50,20 @@ python programs/bench.py                speed against plain C, and Rust if it is
 
 GitHub runs them on Windows, Linux (x86-64 and ARM) and macOS (ARM) after every push.
 
+## crust in crust
+
+`crust` is Python today (`prover/`). It is being rewritten in C with its own notes (`src/`), one part at a time. The Python version stays until both give the same answers.
+
+| Part | |
+|---|---|
+| Reading C | done: `src/base.h`, `words.h`, `read.h`, `parse.h` |
+| Ownership, and the C with checks | next |
+| Threads | |
+| Solver | |
+| The command | |
+
+`python prover/same_read.py 60 1` builds the new part with crust and compares it with the Python version, on all tests and on programs broken at random.
+
 ## What it does not promise
 
 `crust` is new. It is tested, not proved, and holes were found and closed along the way, so there may be more.

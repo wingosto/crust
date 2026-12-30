@@ -38,7 +38,8 @@ slow prover.
 1. Memory has one owner. Using it after it is freed or given away is an error, also through loops, `switch` and `goto`.
 2. Only an owner may free. A pointer without `OWNED` is borrowed.
 3. A borrowed pointer may not outlive what it points into: freed memory, a list that may have grown, or a block that ended.
-4. While a function may change what `x` owns, no other argument may point into `x`.
+4. While a function may change what `x` owns, no other argument may point into `x`. Two members are two things: `put(&r->text, r->other.v)` is fine if
+   both own all that they point to.
 5. `const` goes all the way down: through a `const` pointer nothing can be freed or replaced. A `const` local only borrows.
 6. A pointer and its `COUNT` change together: `*l = (struct list){v, n, cap};`
 7. No reading memory as another type, no numbers that become pointers, no removing `const`.
@@ -161,9 +162,9 @@ push(&l, 5);
 
 ## What it does not promise
 
-- **Threads outside `parallel()`.** Only `parallel()` starts threads. The runtime in `include/parallel_run.h` is trusted, and only tested on Windows. A deadlock is possible, as in Rust: the program then hangs. So does one that sleeps and is never woken.
+- **Threads outside `parallel()`.** Only `parallel()` starts threads. The runtime in `include/parallel_run.h` is trusted. A deadlock is possible, as in Rust: the program then hangs. So does one that sleeps and is never woken.
 - **`UNSAFE` functions**, the C library itself, and unchecked code that calls checked functions with wrong arguments.
-- **Leaks and wrong answers.** Rust does not rule these out either. A full stack stops the program cleanly (tested on Windows).
+- **Leaks and wrong answers.** Rust does not rule these out either. A full stack stops the program cleanly.
 - **The tool itself** is new. It is tested with small programs, planted bugs and random attacks (`prover/attack.py`), not proved.
   Holes were found and closed this way, so more may be left.
 

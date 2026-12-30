@@ -16,6 +16,11 @@ void drop(struct vec *a) { for (size_t i = 0; i < a->n; i++) { struct str x = TA
 void keep(struct view *v, const char *p COUNT(n) INTO(v), size_t n) { *v = (struct view){p, n}; }
 '''
 G={
+'typedef_again':(m('T a[2] = {1, 2}; U u = a[1]; printf("%d\\n", u);','typedef int T; typedef T T; typedef T U; typedef U T;'),'2'),
+'choice':(m('const char *k = argc == 1 ? "int" : argc == 2 ? "void" : "func"; printf("%s%s\\n", k, argc > 5 ? " const" : ""); int a[2] = {1, 2}; const int b[3] = {4, 5, 6}; const int *p = argc > 5 ? a : b; int *q = argc > 5 ? 0 : a; printf("%d %d\\n", p[2], q[1]);'),'int\n6 2'),
+'names_inside':(m('int call = 0, set = 1, post = 2, un = 3, at = 4, mem = 5, id = 6, expr = 7, block = 8, decl = 9, lit = 1, cast = 1, bin = 1, label = 1; struct list par = {0}; push(&par, call); int *var = par.v; if (var) call = var[0] + set; printf("%d\\n", call + post + un + at + mem + id + expr + block + decl + lit + cast + bin + label); free(par.v);'),'49'),
+'member_two':(m('struct two t = {0}; push(&t.a, 4); push(&t.b, 5); push(&t.v[0], 6); put(&t.a, t.b.v); put(&t.b, peek(&t.a)); printf("%d %d\\n", t.a.v[1], (int)t.b.n);','struct two { struct list a, b; struct list v[2]; }; const int *peek(const struct list *l) FROM(l) { return l->v; } void put(struct list *l, const int *x) { push(l, *x); push(l, *x); } void puts2(struct two *t, const int *x) { push(&t->a, 1); push(&t->a, *x); } void f(struct two *t) { put(&t->a, t->b.v); put(&t->a, &t->b.v[0]); } '),'5 3'),
+'member_far':(m('struct two t = {0}; push(&t.a, 4); push(&t.b, 5); push(&t.v[0], 6); f(&t); printf("%d\\n", t.a.v[3]);','struct two { struct list a, b; struct list v[2]; }; const int *peek(const struct list *l) FROM(l) { return l->v; } void put(struct list *l, const int *x) { push(l, *x); push(l, *x); } void puts2(struct two *t, const int *x) { push(&t->a, 1); push(&t->a, *x); } void f(struct two *t) { put(&t->a, t->b.v); put(&t->a, &t->b.v[0]); } '),'5'),
 'pass_through':(m('int x = 5; struct bx *b = mk(&x); b = same(b); printf("%d\\n", *b->p); free(b);','struct bx { const int *p; struct bx *n OWNED OPT; }; struct bx *mk(const int *p) FROM(p) OWNED; struct bx *same(struct bx *b OWNED) OWNED { return b; }').replace('struct bx *mk(const int *p) FROM(p) OWNED; ','').replace('mk(&x)','malloc(sizeof *b); if (!b) return 1; *b = (struct bx){&x, 0}'),'5'),
 'copy_deref':(m('struct view a = {"abc", 3}, *q = &a; struct view b = *q; struct view c = {0}; c = *q; printf("%c%c\\n", b.p[1], c.p[2]);'),'bc'),
 'move_deref':(m('struct vec *p = calloc(1, sizeof *p); if (!p) return 1; add(p, dup("a")); struct vec v = *p; free(p); printf("%s\\n", v.v[0].s); drop(&v);'),'a'),
@@ -67,6 +72,12 @@ G={
 'mutual':(m('printf("%d\\n", ev(10));','int od(int n); int ev(int n) { return n ? od(n - 1) : 1; } int od(int n) { return n ? ev(n - 1) : 0; }'),'1'),
 }
 R={
+'choice_const':m('const int a[2] = {1, 2}; int b[2] = {0}; int *p = argc > 5 ? b : a; p[0] = 1;'),
+'member_same':m('struct two t = {0}; push(&t.a, 4); push(&t.b, 5); push(&t.v[0], 6); put(&t.a, t.a.v);','struct two { struct list a, b; struct list v[2]; }; const int *peek(const struct list *l) FROM(l) { return l->v; } void put(struct list *l, const int *x) { push(l, *x); push(l, *x); } void puts2(struct two *t, const int *x) { push(&t->a, 1); push(&t->a, *x); } '),
+'member_same_from':m('struct two t = {0}; push(&t.a, 4); push(&t.b, 5); push(&t.v[0], 6); put(&t.a, peek(&t.a));','struct two { struct list a, b; struct list v[2]; }; const int *peek(const struct list *l) FROM(l) { return l->v; } void put(struct list *l, const int *x) { push(l, *x); push(l, *x); } void puts2(struct two *t, const int *x) { push(&t->a, 1); push(&t->a, *x); } '),
+'member_whole':m('struct two t = {0}; push(&t.a, 4); push(&t.b, 5); push(&t.v[0], 6); puts2(&t, t.b.v);','struct two { struct list a, b; struct list v[2]; }; const int *peek(const struct list *l) FROM(l) { return l->v; } void put(struct list *l, const int *x) { push(l, *x); push(l, *x); } void puts2(struct two *t, const int *x) { push(&t->a, 1); push(&t->a, *x); } '),
+'member_elem':m('struct two t = {0}; push(&t.a, 4); push(&t.b, 5); push(&t.v[0], 6); put(&t.v[argc - 1], t.v[0].v);','struct two { struct list a, b; struct list v[2]; }; const int *peek(const struct list *l) FROM(l) { return l->v; } void put(struct list *l, const int *x) { push(l, *x); push(l, *x); } void puts2(struct two *t, const int *x) { push(&t->a, 1); push(&t->a, *x); } '),
+'member_alias':m('struct two t = {0}; push(&t.a, 4); push(&t.b, 5); push(&t.v[0], 6); struct list *q = &t.a; put(&t.a, q->v);','struct two { struct list a, b; struct list v[2]; }; const int *peek(const struct list *l) FROM(l) { return l->v; } void put(struct list *l, const int *x) { push(l, *x); push(l, *x); } void puts2(struct two *t, const int *x) { push(&t->a, 1); push(&t->a, *x); } '),
 'unbalanced':m('if (argc) {'),
 'pass_scope':m('struct bx *b = 0; { int x = 5; struct bx *c = malloc(sizeof *c); if (!c) return 1; *c = (struct bx){&x, 0}; b = same(c); } int r = *b->p; free(b); return r;','struct bx { const int *p; struct bx *n OWNED OPT; }; struct bx *same(struct bx *b OWNED) OWNED { return b; }'),
 'pass_nested':m('struct bx *b = 0; { int x = 5; struct bx *c = malloc(sizeof *c); if (!c) return 1; *c = (struct bx){&x, 0}; b = same(same(c)); } int r = *b->p; free(b); return r;','struct bx { const int *p; struct bx *n OWNED OPT; }; struct bx *same(struct bx *b OWNED) OWNED { return b; }'),
@@ -294,6 +305,12 @@ R={
 'cond_view':m('char *b = malloc(4); if (!b) return 1; struct view v = {"abc", 3}; if (argc) v = (struct view){b, 4}; free(b); return v.p[0];'),
 }
 S={
+'choice_text':m('const char *k = argc > 5 ? "a long text" : ""; printf("%d\\n", k[9]);'),
+'choice_arrays':m('int a[2] = {1, 2}, b[9] = {0}; const int *p = argc > 5 ? b : a; printf("%d\\n", p[7]);'),
+'choice_direct':m('int a[2] = {1, 2}, b[9] = {0}; printf("%d\\n", (argc > 5 ? b : a)[7]);'),
+'choice_amp':m('const char *k = &(argc > 5 ? "a long text" : "")[7]; printf("%d\\n", *k);'),
+'choice_memcpy':m('char d[32]; memcpy(d, argc > 5 ? "a long text that goes on" : "", 20); printf("%d\\n", d[3]);'),
+'choice_void':m('char a[4] = {1}; long long b[4] = {0}; const long long *q = b; const void *z = a; const long long *p = argc > 5 ? q : z; printf("%d\\n", (int)p[3]);'),
 'un_ptr':m('struct uv v = {NUM, {.n = 77}}; return f(&v);','enum k { NUM, PAIR, ARR }; struct uv { enum k k; union { size_t n WHEN(k == NUM); struct two { const int *a, *b; size_t c; } t WHEN(k == PAIR); struct lst { const int *p COUNT(m); size_t m; } l WHEN(k == ARR); int f[4] WHEN(k == ARR); } u; }; int f(const struct uv *v) { return *v->u.t.a; }'),
 'un_ptr_local':m('struct uv v = {NUM, {.n = 77}}; return *v.u.t.b;','enum k { NUM, PAIR, ARR }; struct uv { enum k k; union { size_t n WHEN(k == NUM); struct two { const int *a, *b; size_t c; } t WHEN(k == PAIR); struct lst { const int *p COUNT(m); size_t m; } l WHEN(k == ARR); int f[4] WHEN(k == ARR); } u; }; '),
 'un_num':m('struct uv v = {NUM, {.n = 77}}; return f(&v);','enum k { NUM, PAIR, ARR }; struct uv { enum k k; union { size_t n WHEN(k == NUM); struct two { const int *a, *b; size_t c; } t WHEN(k == PAIR); struct lst { const int *p COUNT(m); size_t m; } l WHEN(k == ARR); int f[4] WHEN(k == ARR); } u; }; int f(const struct uv *v) { return (int)v->u.t.c; }'),

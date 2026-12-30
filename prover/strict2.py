@@ -8,7 +8,7 @@ from pathlib import Path
 
 class Refuse(Exception): pass
 RUN = bool(os.environ.get('CRUST_RUN'))                # what is not proved is checked when the program runs (crust.py)
-TOK = re.compile(r'''(?P<ws>\s+)|(?P<num>\.?\d(?:[eEpP][+-]|[\w.])*)|(?P<str>L?"(?:\\.|[^"\\])*")|(?P<chr>L?'(?:\\.|[^'\\])*')|(?P<id>[A-Za-z_]\w*)|(?P<op>\.\.\.|<<=|>>=|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||[-+*/%&|^]=|.)''', re.S)
+TOK = re.compile(r'''(?P<ws>\s+)|(?P<num>\.?\d(?:[eEpP][+-]|[\w.])*)|(?P<str>L?"(?:\\.|[^"\\])*")|(?P<chr>L?'(?:\\.|[^'\\])*')|(?P<id>[A-Za-z_]\w*)|(?P<op>\.\.\.|<<=|>>=|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||[-+*/%&|^]=|.)''', re.S | re.A)
 WITHARG = {'__count__', '__below__', '__with__', '__gives__', '__atmost__', '__in__', '__each__', '__fills__', '__unique__', '__adds__', '__budget__', '__from__', '__when__', '__keeps__', '__after__', '__into__', '__guarded__'}
 NOTE = WITHARG | {'__owned__', '__opt__', '__fixed__', '__grows__', '__deep__', '__ends__', '__stays__', '__unsafe__', '__text__'}
 BASE = {'void', 'char', 'short', 'int', 'long', 'signed', 'unsigned', 'float', 'double', '_Bool'}
@@ -65,6 +65,7 @@ def norm(x):
         while len(x) == 2 and x[0] == 'par': x = x[1]
         return tuple(norm(y) for y in x)
     return repr(x) if isinstance(x, T) else tuple(map(norm, x)) if isinstance(x, list) else x
+def parts(x): return [d[2] for d in x[2]] if isinstance(x, tuple) and x and x[0] == 'decl' else x      # a variable may be called `call` or `if`: its declaration is no expression
 class Tok:
     __slots__ = ('k', 'v', 'at', 'end', 'line', 'file', 'sys')
 
@@ -76,7 +77,7 @@ class Unit:
         self.typedefs, self.structs, self.fns, self.consts, self.globals = {}, {}, {}, set(), {}
         self.anon = 0; self.checks = 0; self.log = {}; self.ours = set(); self.sums = {}; self.enum = {}; self.firm = {}; self.skipped = []; self.facts = {}; self.cache = None; self.copy = {}; self.orig = {}; self.asts = {}; self.hard = set(); self.borrows = set(); self.regrown = set(); self.tempcall = {}; self.values = {}; self.starts = []; self.temps = 0; self.tables = {}; self.hasinit = set(); self.inside_ = set(); self.outside = set(); self.mine_static = set(); self.parallels = []; self.sent = 0; self.race = {}; self.calls = {}; self.workers = {}; self.threaded = False
         file, line, system, at, first = '', 0, False, 0, {}; name = ''; self.mine, self.odd, self.vec = set(), [], set()
-        for raw in text.splitlines(True):
+        for raw in re.findall(r'[^\n]*\n|[^\n]+', text):
             m = re.match(r'# (\d+) "([^"]*)"(.*)', raw)
             if m: file, line, system = m[2].replace('\\\\', '\\'), int(m[1]) - 1, first.setdefault(m[2], ' 3' in m[3]); name = Path(file).name; self.mine |= set() if system or file[:1] == '<' else {file}     # as when it was entered: GCC also marks lines that use bool
             elif raw.lstrip().startswith('#'):
@@ -124,11 +125,11 @@ class Unit:
             q, at = [], 0
             for k in cut: q += [self.text[at:k.at], ' ' * (k.end - k.at)]; at = k.end
             self.text = ''.join(q) + self.text[at:]
-        for f in self.mine:                                  # a line that says: from here on this is a system header
+        for f in sorted(self.mine):                                  # a line that says: from here on this is a system header
             try: x = Path(f).read_text(encoding='utf-8', errors='replace')
             except OSError: continue
             x = re.sub(r'\\[ \t]*\r?\n', '', x); x = re.sub(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\\n])*"', lambda m: m[0] if m[0][0] == '"' else ' ', x, flags=re.S)
-            if re.search(r'(?m)^\s*(#|%:|\?\?=)\s*(line\b|\d|include_next\b|pragma\s+GCC\s+system_header)', x): self.odd.append(f'{Path(f).name}: a #line, or something else that hides where the code comes from')
+            if re.search(r'(?ma)^\s*(#|%:|\?\?=)\s*(line\b|\d|include_next\b|pragma\s+GCC\s+system_header)', x): self.odd.append(f'{Path(f).name}: a #line, or something else that hides where the code comes from')
 
     # ---- small helpers
     @property
@@ -177,7 +178,7 @@ class Unit:
                 if self.v == '{':
                     self.take(); at = -1; low = 0
                     while not self.got('}'):
-                        c = self.take(); self.consts.add(c); self.odd += [f'{Path(self.t[self.i].file).name}:{self.t[self.i].line}: {c}: a name that the tool uses itself'] if RUN and c.endswith('_') and not self.t[self.i - 1].sys else []; at = at + 1 if at is not None else None
+                        c = self.take(); self.consts.add(c); self.odd += [f'{Path(self.t[self.i].file).name}:{self.t[self.i].line}: {c}: a name that the tool uses itself'] if RUN and c.endswith('_') and not self.t[self.i - 1].sys else []; at = at + 1 if at is not None and at + 1 < 1 << 64 else None
                         if self.got('='): at = self.fold(self.cond())
                         if at is not None: self.enum[c] = at; low = min(low, at)
                         self.got(',')
@@ -192,7 +193,17 @@ class Unit:
             if self.real(base).kind != 'int': self.no('_Atomic works for numbers only')
             self.threaded = True; return store, T(base.kind, base.to, base.text, const, base.n, None, {'atomic': 1})
         return store, T(base.kind, base.to, base.text, const, base.n)
+    def within(self, t, name, seen):
+        """Whether the type t is made with the typedef `name`."""
+        if t is None: return False
+        if t.kind == 'named':
+            if t.text == name: return True
+            if t.text in seen: return False
+            seen.add(t.text); return self.within(self.typedefs[t.text], name, seen)
+        return self.within(t.to, name, seen) or any(self.within(q, name, seen) for _, q in t.params or [])
     def fold(self, e):
+        v = self.fold_(e); return v if v is not None and abs(v) < 1 << 64 else None      # larger ones do not exist in C
+    def fold_(self, e):
         e = self.strip(e); k = e[0]
         if k == 'num':
             try: return int(re.sub(r'[uUlL]+$', '', e[1]), 0)
@@ -201,7 +212,7 @@ class Unit:
         if k == 'un' and e[1] == '-': v = self.fold(e[2]); return None if v is None else -v
         if k == 'bin':
             a, b = self.fold(e[2]), self.fold(e[3])
-            if a is not None and b is not None and e[1] in ('+', '-', '*', '<<', '|'): return {'+': a + b, '-': a - b, '*': a * b, '<<': a << b if 0 <= b < 64 else None, '|': a | b}[e[1]]
+            if a is not None and b is not None and e[1] in ('+', '-', '*', '<<', '|'): return {'+': a + b, '-': a - b, '*': a * b, '<<': a << b if 0 <= b < 64 else None, '|': a | b if min(a, b) >= 0 or max(abs(a), abs(b)) < 1 << 63 else None}[e[1]]
     def struct(self):
         kind = self.take(); self.attributes()
         if self.t[self.i].k == 'id': tag = self.take(); text = f'{kind} {tag}'
@@ -485,7 +496,7 @@ class Unit:
                         if f['body']: break
                     elif 'typedef' in s:
                         if t.text.startswith('<') and t.kind in ('struct', 'union'): self.structs[name] = self.structs.pop(t.text, {}); t = T(t.kind, text=name)
-                        self.typedefs[name] = t
+                        if name not in self.typedefs or not self.within(t, name, set()): self.typedefs[name] = t      # typedef T T; says nothing new
                     else:
                         self.globals[name] = t
                         if 'extern' in s and self.v != '=': self.outside.add(name)
@@ -610,12 +621,22 @@ class Unit:
                 if pa: return T('ptr', a.to)
                 if pb: self.no('number + pointer')
             return T('int', text='size_t')
-        if k == 'if': return self.typ(e[3]) if self.null(e[2]) else self.typ(e[2])
+        if k == 'if': return self.either(e) if RUN else self.typ(e[3]) if self.null(e[2]) else self.typ(e[2])
         if k in ('cast', 'lit'): return e[1]
         if k == 'comma': return self.typ(e[2])
         if k == 'call': return self.callee(e).to
         if k == 'init': return T('init')
         self.no(k)
+    def either(self, e):
+        """The type of c ? a : b. An array is a pointer there, const on one side counts, and void * wins."""
+        flat = lambda t: T('ptr', self.real(t).to, const=False) if self.real(t).kind == 'arr' else t
+        a, b = flat(self.typ(e[2])), flat(self.typ(e[3])); x, y = self.real(a), self.real(b)
+        if self.null(e[2]) and y.kind in ('ptr', 'func'): return b
+        if self.null(e[3]) and x.kind in ('ptr', 'func') or x.kind not in ('ptr', 'func') and y.kind not in ('ptr', 'func'): return a
+        p, q = self.real(x.to), self.real(y.to)
+        if x.kind == y.kind == 'ptr' and 'void' in (p.kind, q.kind): return T('ptr', T('void', text='void', const=p.const or q.const))
+        if x.kind != y.kind or not (x.kind == 'func' or p.kind == q.kind and (self.tsig(p.to) == self.tsig(q.to) and (p.kind == 'ptr' or norm(p.n) == norm(q.n)) if p.kind in ('ptr', 'arr') else p.text == q.text)): self.no('the two sides of ? : are different kinds of pointers')
+        return b if q.const and not p.const else a
     def strsize(self, v):
         n = 1
         for m in re.finditer(r'(L?)"((?:\\.|[^"\\])*)"', v, re.S):
@@ -732,7 +753,7 @@ class Unit:
     def walk(self, x):
         if isinstance(x, (tuple, list)):
             if isinstance(x, tuple) and x and isinstance(x[0], str): yield x
-            for y in x: yield from self.walk(y)
+            for y in parts(x): yield from self.walk(y)
     def moves(self, n):
         """Whether it changes a pointer or a length in a struct by itself: in an assignment, or by giving its address away."""
         a = self.ast(n); names = {k: [t] for k, t in self.fns[n]['t'].params}
@@ -964,7 +985,7 @@ class Unit:
         if k == 'un' and e[1] == '&':
             x = self.strip(e[2])
             return f'({self.length(x[1])} - (size_t)({self.g(x[2])}))' if x[0] == 'at' else '(size_t)1'
-        if k == 'if': return f'({self.g(e[1])} ? {self.length(e[2])} : {self.length(e[3])})'
+        if k == 'if': return f'({self.g(e[1])} ? {self.length_as(t, e[2])} : {self.length_as(t, e[3])})' if RUN else f'({self.g(e[1])} ? {self.length(e[2])} : {self.length(e[3])})'
         if k == 'cast': return self.length_as(e[1], e[2])
         self.no('the length of this pointer is not known')
     def reborn(self, a, e):
@@ -1766,6 +1787,40 @@ class Owners:
     def apart(s, e):
         """Memory of its own, that the struct only points to: a member with STAYS or FROM."""
         return e[0] == 'mem' and s.u.real(s.u.typ(e)).kind == 'ptr' and bool({'stays', 'from'} & set(s.u.typ(e).notes)) and s.place(e)
+    def tree(s, t, seen=()):
+        """Owns all that it leads to: no other pointer goes out of it, or into another part of the same struct."""
+        u = s.u; r = u.real(t)
+        if r.kind in ('int', 'func'): return True
+        if r.kind == 'ptr': return bool({'owned', 'text'} & {*r.notes, *t.notes}) and not {'stays', 'from'} & {*r.notes, *t.notes} and s.tree(r.to, seen)
+        if r.kind == 'arr': return s.tree(r.to, seen)
+        return r.kind == 'struct' and r.text in u.structs and (r.text in seen or all(s.tree(q, (*seen, r.text)) for q in u.structs[r.text].values()))
+    def lane(s, e, place=False):
+        """The way to what the pointer e (or the place e) leads to, from a variable through what it owns: [variable, (member, its type)...], or None."""
+        u = s.u; e = u.strip(e); k = e[0]
+        if k == 'id': return ([e[1]] if place or u.real(u.typ(e)).kind == 'arr' else [e[1], ('->', None)]) if e[1] in s.types and not s.glob(e[1]) else None
+        if k == 'un' and e[1] == ('*' if place else '&'): w = s.lane(e[2], not place); return w and w + [('[]', None)] * place
+        if k == 'call' and not place:
+            f = u.callee(e); w = u.strip(f.notes['from']) if 'from' in f.notes else ('',)
+            if w[0] != 'id' or s.touches(e) or any(u.muts(t) for _, t in f.params): return None
+            return next((s.lane(a) for (n, _), a in zip(f.params, e[2]) if n == w[1]), None)
+        if k == 'at' and (place or u.real(u.typ(e)).kind == 'arr'): w = s.lane(e[1]); return w and w + [('[]', None)]
+        if k == 'mem':
+            t = u.typ(e); w = s.lane(e[1], True)
+            if not w or u.real(u.typ(e[1])).kind != 'struct' or s.gate(e): return None
+            w = w + [(e[2], t)]
+            return w if place or u.real(t).kind == 'arr' else w + [('->', None)] if u.real(t).kind == 'ptr' and 'owned' in {*u.real(t).notes, *t.notes} else None
+        return None
+    def quiet(s, e):
+        """Changes nothing that has an owner."""
+        return e[0] not in ('set', 'post', 'lit', 'init') and not (e[0] == 'un' and e[1] in ('++', '--')) and not (e[0] == 'call' and (s.u.direct(e) in (None, '__take__') or s.touches(e) or any(s.u.muts(t) or 'owned' in t.notes for _, t in s.u.callee(e).params))) and all(map(s.quiet, s.u.kids(e)))
+    def separate(s, a, b, st):
+        """Two pointers into one variable, but into two members that each own what they lead to."""
+        if not RUN or not s.quiet(a) or not s.quiet(b): return False
+        x, y = s.lane(a), s.lane(b)
+        if not x or not y or x[0] != y[0] or (s.reach(a, st) & s.roots(b, st)) - {'0', x[0]} - st[1].get(x[0], frozenset()): return False
+        for (m, t), (n, q) in zip(x[1:], y[1:]):
+            if m != n: return t is not None and q is not None and s.tree(t) and s.tree(q)
+        return False
     def reach(s, a, st): a = s.u.strip(a); return frozenset(['^' + s.place(a)]) if s.apart(a) else s.roots(a, st)
     def kill(s, st, root, why, done=(), keep=None, kinds=None):
         if root == '0': return
@@ -1933,7 +1988,7 @@ class Owners:
                 s.whole(a, st)
                 if (s.u.muts(s.u.real(t).to) if RUN else not s.u.real(t).to.const and s.u.holds(s.u.real(t).to, 'owned')):      # nobody else may look at it meanwhile
                     for (m, q), b in zip(f.params, e[2]):
-                        if m != n and (s.u.real(q).kind == 'ptr' and s.reach(a, st) & s.roots(b, st) - {'0'} or s.u.real(q).kind == 'struct' and s.reach(a, st) & vals.get(id(b), frozenset())): s.no(f'{name}() may change what {n} owns, and {m} points into the same')
+                        if m != n and (s.u.real(q).kind == 'ptr' and s.reach(a, st) & s.roots(b, st) - {'0'} and not s.separate(a, b, st) or s.u.real(q).kind == 'struct' and s.reach(a, st) & vals.get(id(b), frozenset())): s.no(f'{name}() may change what {n} owns, and {m} points into the same')
         for (n, t), a in zip(f.params, e[2]):
             if 'owned' in t.notes: s.consume(a, st, 'freed' if 'free' in name else f'given to {name}()', name != 'free')
             elif RUN and s.u.real(t).kind == 'struct' and s.u.muts(t):
@@ -2161,12 +2216,12 @@ class Owners:
         if isinstance(x, tuple) and x and x[0] == 'switch': return
         if isinstance(x, tuple) and x and isinstance(x[0], str): yield x
         if isinstance(x, (tuple, list)):
-            for y in x: yield from s.outer_cases(y)
+            for y in parts(x): yield from s.outer_cases(y)
     def moves(s, x):
         if isinstance(x, tuple) and x and x[0] == 'call' and s.u.strip(x[1])[0] == 'id':
             f = s.u.callee(x)
             if 'owned' in f.notes or any('owned' in t.notes for _, t in f.params): return True
-        return any(s.moves(y) for y in x if isinstance(y, (tuple, list))) if isinstance(x, (tuple, list)) else False
+        return any(s.moves(y) for y in parts(x) if isinstance(y, (tuple, list))) if isinstance(x, (tuple, list)) else False
 
 HEAD = '''#define __count__(...)
 #define __owned__
@@ -2252,7 +2307,7 @@ def convert(path, flags, part=False, ready=None, touch=()):
     u = Unit(r.stdout); u.top(); u.scope = [{}]
     if RUN: u.endless()
     u.used = set(); u.refused = set(); u.touch = touching(u, touch) if RUN else set(); u.loose = set()
-    todo = [n for n, f in u.fns.items() if f['body'] and f['file'] == Path(path).name]; done = {}; u.trusted = [n for n in todo if 'unsafe' in u.fns[n]['t'].notes]; errors = [f'{m}  [not read]' for f, m in u.skipped if f == Path(path).name or RUN and f in {Path(x).name for x in u.mine}] + u.odd
+    mine = {Path(x).name for x in u.mine} if RUN else set(); todo = [n for n, f in u.fns.items() if f['body'] and (f['file'] == Path(path).name or f['file'] in mine and not f['tok'].sys)]; done = {}; u.trusted = [n for n in todo if 'unsafe' in u.fns[n]['t'].notes]; errors = [f'{m}  [not read]' for f, m in u.skipped if f == Path(path).name or f in mine] + u.odd
     while todo:
         n = todo.pop(0)
         if n in done: continue

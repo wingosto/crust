@@ -48,7 +48,7 @@ def mutate(src,rnd,others):
                 p[t]=re.sub(rf'\b{x}\b',f,p[t])
         elif op==6: p[j]=re.sub(r'\b\d+\b',lambda m: str(rnd.choice((0,1,2,3,5,9,100,int(m[0])+1))) if rnd.random()<.5 else m[0],p[j])
         elif op==7: t=rnd.randrange(len(p)); p[t]=re.sub(r'\b(__owned__|__opt__|__text__|const|__from__\(\w+\)|__into__\(\w+\)|__count__\(\w+\))',lambda m: '' if rnd.random()<.5 else m[0],p[t])
-        elif op==8: p.insert(j,rnd.choice((' free(p);',' free(b);',' free(l.v);',' push(&l, 1);',' if (argc) ',' { int a[2] = {1, 2}; q = a; }',' free(a);',' p = q;',' q = p;',' q = &p[0];',' printf("%d", q[0]);',' p[0] = 1;',' break;',' for (int k = 0; k < 3; k++) ',' v = w;',' drop(&a);',' b = a;', ' printf("%d", p[0]);', ' l = (struct list){0};', ' a = b;')))
+        elif op==8: p.insert(j,rnd.choice((' free(p);',' free(b);',' free(l.v);',' push(&l, 1);',' if (argc) ',' { int a[2] = {1, 2}; q = a; }',' free(a);',' p = q;',' q = p;',' q = &p[0];',' printf("%d", q[0]);',' q = argc > 1 ? p : a;',' q = argc ? a : p;',' p = argc > 1 ? q : 0;',' p[0] = 1;',' break;',' for (int k = 0; k < 3; k++) ',' v = w;',' drop(&a);',' b = a;', ' printf("%d", p[0]);', ' l = (struct list){0};', ' a = b;')))
         elif op==9: p[j]=re.sub(r'if \([^()]*\) (return|exit)[^;]*;','',p[j])
         else:
             o=split(rnd.choice(others).split('int main',1)[-1]); o=[x for x in o if x.strip().endswith(';')]
