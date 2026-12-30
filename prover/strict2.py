@@ -2352,6 +2352,14 @@ def touching(u, more):
         new = {n for n, got in ids.items() if n not in out and got & out}
         if not new: return out
         out |= new
+def after_mutex(u):
+    """What lock() and the others do comes right after the mutex is defined."""
+    v = [k.v for k in u.t]
+    for i in range(len(v) - 6):
+        if v[i:i + 4] != ['typedef', 'struct', 'mutex_', '{']: continue
+        j = v.index('}', i) if '}' in v[i:] else len(v)
+        if v[j:j + 3] == ['}', 'mutex', ';']: at = u.t[j + 2].end; return [(at, at, '\n' + (Path(__file__).parent.parent / 'include' / 'parallel_run.h').read_text(encoding='utf-8'))]
+    return []
 def convert(path, flags, part=False, ready=None, touch=()):
     r = ready or subprocess.run(['gcc', '-E', '-DCRUST_NOTES', *PLAIN, *flags, str(path)], capture_output=True, text=True, encoding='utf-8')
     if r.returncode: raise SystemExit(r.stderr)
@@ -2383,12 +2391,11 @@ def convert(path, flags, part=False, ready=None, touch=()):
     if errors and not part: return None, errors, u, done
     for n in done:                                           # only to see how far it is: what is refused stays as it was
         if done[n] is None: done[n] = u.text[u.fns[n]['start']:u.fns[n]['end']]; u.refused.add(n)
-    text, at = '', 0
-    for n in sorted(done, key=lambda n: u.fns[n]['start']):
-        f = u.fns[n]; text += u.text[at:f['start']] + done[n]; at = f['end']
+    text, at, parts = '', 0, [(u.fns[n]['start'], u.fns[n]['end'], c) for n, c in done.items()]
+    if RUN and TH.MUTEX in u.structs: parts += after_mutex(u)
+    for start, end, c in sorted(parts): text += u.text[at:start] + c; at = end
     tail = ''.join(f'\n__attribute__((constructor)) static void crust_start_{i}(void) {{ {q} }}' for i, q in enumerate(u.starts))
-    run = (Path(__file__).parent.parent / 'include' / 'parallel_run.h').read_text(encoding='utf-8') if RUN and TH.MUTEX in u.structs else ''
-    return HEAD + re.sub(r'typedef struct mutex_ \{[^}]*\} mutex;', lambda m: m[0] + '\n' + run, text + u.text[at:], count=1) + tail, errors, u, done
+    return HEAD + text + u.text[at:] + tail, errors, u, done
 
 if __name__ == '__main__':
     text, errors, u, done = convert(Path(sys.argv[1]), [a for a in sys.argv[3:] if a != '-v'])

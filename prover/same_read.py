@@ -162,11 +162,24 @@ def written(path):
             for q in range(k + 1, u.checks + 1): file, line, _, kind, i, m, key = u.log[q]; a, x = key or ('', None); name, x = x if a in ('below', 'with', 'str', 'over', 'arg') and isinstance(x[0], str) and isinstance(x[1], tuple) and x[1][0] == 'call' else ('', x) if not isinstance(x, str) else (x, None); out += f"? {q} {file}:{line} {['needs', 'index', 'past the end'].index(kind)} {i} | {m} | {a} {name} {node(x)}".split('\n')
     finally: S.TH.Locks = real
     return out + [f'start {q}' for q in u.starts] + ['ours' + ''.join(f' {x}' for x in sorted(u.ours))] + [k + ''.join(' ' + x for x in sorted(v)) for k, v in (('hard', u.hard), ('regrown', u.regrown), ('used', u.used))]
+RUN_H = H.parent / 'include' / 'parallel_run.h'
+def whole(path):
+    """The whole file: what is wrong with it, or the C that comes out."""
+    sys.setrecursionlimit(4000); S.library(); u = fresh(path)
+    if any(k.v == '__parallel__' for k in u.t): return ['parallel() is for a later part']
+    name = next((m[1] for m in re.finditer(r'(?m)^# \d+ "([^"]*)"', u.text) if m[1][:1] != '<'), 'none'); unit, locks, shape = S.Unit, S.TH.Locks, S.TH.shape
+    S.Unit, S.TH.Locks, S.TH.shape = lambda text: fresh(path), Quiet, lambda u: []
+    try: text, errors, u, done = S.convert(Path(name.replace('\\\\', '\\')), [], ready=subprocess.CompletedProcess([], 0, '', ''))
+    except (S.Refuse, SystemExit) as e: return [f'ERROR {e}']
+    except (IndexError, RecursionError, KeyError, ValueError): return ['REFUSED ?']
+    finally: S.Unit, S.TH.Locks, S.TH.shape = unit, locks, shape
+    return [f'ERROR {e}' for e in errors] + (text or '').split('\n') + [k + ''.join(' ' + x for x in sorted(v)) for k, v in (('touch', u.touch), ('used', u.used))]
 def clean(lines): return [l for l in lines if not l.startswith(SETS)] + sorted(l for l in lines if l.startswith(SETS))
 DUMP = dump
 def compare(path, c, dump=dump):
     """None, or the first difference"""
     a, b = clean('\n'.join(dump(path)).split('\n')), clean(c.split('\n'))
+    if dump is whole and a == ['REFUSED ?']: return None
     for x, y in zip(a + ['(end)'], b + ['(end)']):
         if x == y: continue
         if x.endswith('!?') and y.startswith(x[:-1]): continue
@@ -178,12 +191,12 @@ def compare(path, c, dump=dump):
 def many(job):
     exe, paths = job
     bad = []; cs = []
-    for flag in [], ['-t'], ['-o'], ['-w']:
+    for flag in [], ['-t'], ['-o'], ['-w'], ['-c', str(RUN_H)]:
         r = subprocess.run([exe, *flag, *[x for p in paths for x in ('-after', str(shared(p)), p)]], capture_output=True, timeout=60)
         c = r.stdout.decode('latin-1').replace('\r\n', '\n').split('\n=====\n'); cs.append(c)
         if r.returncode or len(c) != len(paths) + 1: return [(paths[min(len(c) - 1, len(paths) - 1)], f'the C version stopped: {r.returncode} {r.stderr[-300:]}')]
     for i, q in enumerate(paths):
-        for c, f in zip(cs, (dump, types, owned, written)):
+        for c, f in zip(cs, (dump, types, owned, written, whole)):
             d = compare(q, c[i], f)
             if d: bad.append((q, d)); break
     return bad
@@ -312,6 +325,33 @@ int below6(int i BELOW(n), int n, int x) { return i + n + x; } int ap10(int k) {
 long long times(void) { return time_ms() + 1; } void nap1(mutex *m, condition *c, int k) { lock(&*m); wait_on(&*c, &*m); wait_until(&*c, &*m, time_ms() + k); unlock(&*m); } void nap2(mutex *m, condition *c, int *k) { lock(&*m); wait_until(&*c, &*m, k); unlock(&*m); } void nap3(mutex *m, condition *c) { lock(&m[one(0)]); wait_until(&*c, &*m, 1.5); unlock(&*m); } void nap4(mutex *m, condition *c, int i) { wait_on(&c[i++], &*m); }
 int main(int argc, char **argv) { return argv[1][0] + (argc > 2 ? argv[2][1] : 0); }
 '''
+# Whole files: functions of system headers that are used, two that call through a pointer, vectors, things that were not read. Preprocessed already.
+FILES = [b'''# 1 "/sys/a.h" 1 3
+typedef unsigned long long size_t; void *malloc(size_t n); void free(void *p); void abort(void);
+static inline int zz(int x) { return x + 1; } static inline int bb(int x) { return zz(x); } static inline int aa(int x) { return bb(x) + zz(2); } static inline int cc(int x) { return x; } static inline int bad(int *p) { return p[5]; } static inline int never(int *p) { p++; return *p; } static inline int wrong(int *p) { p--; return *p; }
+# 2 "x.c" 2
+int two(int x) { return cc(x) + aa(x); } int one(int x) { return two(x) + bad(&x); } int three(int x) { return wrong(&x) + one(1); }
+''', b'''# 1 "/sys/a.h" 1 3
+static inline int zz(int x) { return x + 1; } static inline int bb(int x) { return zz(x); } static inline int aa(int x) { return bb(x) + zz(2); } static inline int cc(int x) { return x; } int proto(int x); int proto(int x) { return x / 2; }
+# 2 "x.c" 2
+int two(int x) { return cc(x) + aa(x); } int one(int x) { return two(x) + proto(x); }
+# 1 "own.h" 1
+static int mine(int x) { return x + 7; }
+# 5 "x.c" 2
+int last(int x) { return mine(x); }
+''', b'''struct ow { int *p __owned__ __opt__ __count__(n); int n; }; static struct ow g; static struct ow h;
+int first(int (*f)(int)) { return f(1); } int touches(int (*f)(int)) { if (g.n) g.p[0] = 1; return f(2); } int plain1(int x) { return x; } int calls(int x) { return first(plain1) + touches(plain1) + x; } int second(int (*f)(int)) { return f(3); } int also(int x) { h.n; return second(plain1); }
+''', b'''struct ow { int *p __owned__ __opt__ __count__(n); int n; }; static struct ow g; int first(int (*f)(int)) { return f(1); } int uses(int (*f)(int)) { if (g.n) return g.p[0] + first(f); return 0; } int touches(int (*f)(int)) { if (g.n) g.p[0] = 1; return f(2); }
+''', b'''typedef float v4 __attribute__((vector_size(16))); typedef int plain; typedef v4 v5; int f1(int x) { v4 a; return x; } v4 gv; struct sv { v4 q; }; int f2(int x) __unsafe__ { v4 b; return x; } int f3(int x) { return x; } int f4(v4 *p) { return 0; } int f5(v5 *p) { return 0; }
+''', b'''typedef float v4 __attribute__((vector_size(16))); int f2(int x) __unsafe__ { v4 b; return x; } int f3(int x) { return x; }
+''', b'''int f(int x) { return x; } float gg __attribute__((vector_size(16))); int f3(int x) { return x; }
+''', b'''struct a { struct b { int x; } b; struct a *p; struct { struct b c[2]; } q; }; struct c { struct c c; }; int f(int x) { return x; }
+''', b'''struct a; struct b { struct a *a; }; struct a { struct b b[3][2]; int z; }; union u { struct a a; struct b b; }; int f(struct a *x) { return x->z; }
+''', b'''struct a; struct b { struct a *a; union u { int i; struct d { int e; } d; } u; }; struct a { struct b b[3][2]; }; int f(int x) { static int k = 3; static int t[2] = {1, 2}; return x + k + t[x]; } int trust(int *p) __unsafe__ { return p[9]; } int g(int x) { static int k = 4; return trust(&x) + k; }
+''', b'''int f(int x) { return x; } int @; int g(int x) { return x +; } int h(int x) { return y; } int f(int x); _Static_assert(1, "x"); int k(int x) { return k(x); } int i__j; int h2(int x) { return h3(x); }
+''', b'''typedef struct mutex_ { unsigned state; } mutex; typedef struct mutex_ mutex2; const char *f(void) __from__(0) __text__ { return "typedef struct mutex_ { unsigned state; } mutex;"; } int g(int x) { return x; }
+''', b'''const char *f(void) __text__ { return "typedef struct mutex_ {} mutex;"; } typedef struct mutex_ mutex3; typedef struct mutex_ { int a; } other; struct mutex_ mm; int g(int x) { return x; }
+''']
 WORDS = '( ) [ ] { } , ; : . ... -> ? = += - * & && || == < << ! ~ ++ -- 0 1 010 0x1Fu 1.5e+3 \'a\' "s" "\\"" L"x" if else while for do switch case default break continue goto return sizeof struct union enum const static extern typedef int char void unsigned _Atomic _Noreturn volatile restrict x p s v list f __count__ __owned__ __opt__ __from__ __text__ __guarded__ __sum__ __fact__ __attribute__ __asm__ _Static_assert stdin || && | ^ & == != < > <= >= << >> + - * / % += -= <<= >>= -- ! ~ do int struct } ; ; ; { { ( ) 7 \\ @ $ é'.split()
 SMALL = '# 1 "/usr/include/x.h" 1 3\ntypedef unsigned long long size_t; typedef long long ptrdiff_t; typedef struct file_ { int x; } FILE; extern _Noreturn void exit(int); extern void *malloc(size_t n);\ntypedef _Atomic size_t atomic_size_t; __extension__ typedef long long wide; static inline int sys(int x) { return x; }\n# 1 "t.c" 2\n'
 def mutate(text, rnd):
@@ -349,6 +389,7 @@ def sources():
     for q in [*(H / 'programs').glob('*.c'), *(H.parent / 'src').glob('*.c')]: g[q.stem + '_c'] = q
     g['who'] = B.A.HEAD + WHO
     g['write'] = B.A.HEAD + WRITE
+    g |= {f'file{i}': x for i, x in enumerate(FILES)}
     for i, x in enumerate(SAMPLES): g[f'sample{i}'] = x.encode()
     return g
 BITS = ['#', '# ', '%:', '??=', 'line', 'line 5', ' 7 "x.h"', 'include_next', 'include_next <a.h>', 'pragma', ' GCC', ' system_header', 'pragma GCC system_header', '\n', '\n', '\n', '\r\n', '\r', ' ', '\t', '\\', '\\\n', '\\ \n', '/*', '*/', '//', '"', "'", '\\"', 'liner', 'define line', 'x', '"/*"', '/* # */', '/', '*', 'é']

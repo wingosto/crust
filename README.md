@@ -57,8 +57,8 @@ GitHub runs them on Windows, Linux (x86-64 and ARM) and macOS (ARM) after every 
 | Part | |
 |---|---|
 | Reading C | done: `src/base.h`, `words.h`, `read.h`, `parse.h` |
-| Ownership, and the C with checks | nearly done: `src/types.h` works out what every expression is, `src/owners.h` who owns and borrows what, `src/write.h` writes out the C with its checks. Next: putting the whole file together |
-| Threads | |
+| Ownership, and the C with checks | done: `src/types.h` works out what every expression is, `src/owners.h` who owns and borrows what, `src/write.h` writes out the C with its checks, `src/unit.h` puts the whole file together |
+| Threads | next |
 | Solver | |
 | The command | |
 

@@ -4,6 +4,7 @@
 #include "types.h"
 #include "owners.h"
 #include "write.h"
+#include "unit.h"
 static void show_node(const struct reader *r, int e); static void show_type(const struct reader *r, int t);
 static void show_word(const struct reader *r, int id) { fputs(say(r, id), stdout); }
 static void show_list(const struct reader *r, struct node n) { putchar('['); for (int i = 0; i < n.n; i++) { if (i) putchar(' '); show_node(r, r->kids.v[n.at + i]); } putchar(']'); }
@@ -221,16 +222,42 @@ static void show_code(struct reader *r, int after)
     struct map a = map_copy(&r->w.hard), b = map_copy(&r->w.regrown), c = map_copy(&r->used);
     printf("\nhard"); show_sorted(r, a); printf("regrown"); show_sorted(r, b); printf("used"); show_sorted(r, c);
 }
+/* ---- the whole file */
+static void show_file(const struct text *x, const struct text *run)
+{
+    struct map touch = {0}; int how = AGAIN;
+    while (how == AGAIN) {
+        struct reader r = {0}; struct text out = {0}; struct ints errors = {0}; int later = 0;
+        begin(&r); r.o.touch = map_copy(&touch);
+        put_n(&r.text, x->v, x->n);
+        split(&r, x); promises(&r); top(&r);
+        for (size_t i = 0; i < r.t.n; i++) later |= r.t.v[i].v == W_PARALLEL;
+        how = later ? REFUSED : convert(&r, run, &out, &errors);
+        if (later) printf("parallel() is for a later part\n");
+        else if (how == AGAIN) { map_free(touch); touch = map_copy(&r.o.touch); for (size_t i = 0; i < r.o.loose.p.n; i++) if (r.o.loose.p.v[i].k >= 0) map_set(&touch, r.o.loose.p.v[i].k, 1); }
+        else {
+            for (size_t i = 0; i < errors.n; i++) { printf("ERROR "); show_word(&r, errors.v[i]); putchar('\n'); }
+            for (size_t i = 0; i < out.n; i++) putchar(out.v[i]);
+            struct map a = map_copy(&r.o.touch), b = map_copy(&r.used);
+            printf("\ntouch"); show_sorted(&r, a); printf("used"); show_sorted(&r, b);
+        }
+        free(out.v); free(errors.v); owners_clear(&r); reader_free(r);
+    }
+    map_free(touch);
+}
 int main(int argc, char **argv)
 {
-    int types = 0, after = 0;
+    int types = 0, after = 0; struct text run = {0};
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-t")) { types = 1; continue; }
         if (!strcmp(argv[i], "-o")) { types = 2; continue; }
         if (!strcmp(argv[i], "-w")) { types = 3; continue; }
         if (!strcmp(argv[i], "-after") && i + 1 < argc) { after = atoi(argv[i + 1]); i++; continue; }
-        struct reader r = {0}; struct text x = {0};
-        if (!read_file(&x, argv[i])) { printf("cannot read %s\n", argv[i]); free(x.v); return 1; }
+        if (!strcmp(argv[i], "-c") && i + 1 < argc) { types = 4; run.n = 0; read_file(&run, argv[i + 1]); i++; continue; }      /* -c parallel_run.h */
+        struct text x = {0};
+        if (!read_file(&x, argv[i])) { printf("cannot read %s\n", argv[i]); free(x.v); free(run.v); return 1; }
+        if (types == 4) { show_file(&x, &run); printf("=====\n"); free(x.v); continue; }
+        struct reader r = {0};
         begin(&r);
         put_n(&r.text, x.v, x.n);
         split(&r, &x); promises(&r); top(&r);
@@ -238,5 +265,6 @@ int main(int argc, char **argv)
         printf("=====\n");
         free(x.v); owners_clear(&r); reader_free(r);
     }
+    free(run.v);
     return 0;
 }
