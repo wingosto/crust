@@ -1,0 +1,61 @@
+name: tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    defaults:
+      run:
+        shell: bash
+        working-directory: prover
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: GCC itself, not Clang (macOS)
+        if: runner.os == 'macOS'
+        working-directory: .
+        run: |
+          brew list gcc >/dev/null 2>&1 || brew install gcc
+          mkdir -p "$RUNNER_TEMP/gcc"
+          ln -s "$(ls "$(brew --prefix gcc)"/bin/gcc-[0-9]* | head -1)" "$RUNNER_TEMP/gcc/gcc"
+          echo "$RUNNER_TEMP/gcc" >> "$GITHUB_PATH"
+      - name: Versions
+        run: gcc --version; python --version
+      - name: Memory rules, part 1
+        if: ${{ !cancelled() }}
+        run: python tests.py
+      - name: Memory rules, part 2
+        if: ${{ !cancelled() }}
+        run: python tests2.py
+      - name: Threads
+        if: ${{ !cancelled() }}
+        run: python tests3.py
+      - name: Sleeping threads, many times
+        if: ${{ !cancelled() }}
+        run: python stress.py 6
+      - name: Example programs, plain and safe
+        if: ${{ !cancelled() }}
+        run: python programs/bench.py words sort matrix matrix_simple tree bytes count calc t_primes t_matrix t_groups t_queue
+      - name: Random attacks
+        if: ${{ !cancelled() && runner.os != 'macOS' }}
+        run: python attack.py 60 ${{ github.run_number }}
+      - name: Random attacks on threads
+        if: ${{ !cancelled() && runner.os != 'macOS' }}
+        run: python attack_threads.py 60 ${{ github.run_number }}

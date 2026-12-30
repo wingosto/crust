@@ -1,0 +1,183 @@
+# Safe C: the rules
+
+Normal C plus notes. Notes are macros from `notes.h` that expand to nothing, so any C compiler still builds the program.
+
+    crust program.c -o program.exe        build it safely (several .c files are fine)
+    crust program.c --check               only say what is wrong, and which checks stay
+    crust one.c -c -o one.o               one file of a program that is built in another way
+
+It works as in Rust:
+
+- **When compiling:** who owns memory, who borrows it, and for how long. Breaking these is an error, and nothing is built.
+- **When running:** an index, a NULL or a length that the compiler cannot prove gets a check. If it fails, the program stops
+  and says `stopped: file.c:17: index out of bounds`. It never goes on with bad memory.
+
+## The notes
+
+| Note | Where | Meaning |
+|---|---|---|
+| `OWNED` | pointer, result | Whoever holds it frees it, once. Giving it away ends your use of it. |
+| `T *p OWNED = l->v;` | local | Takes `v` out of `l`. It has to be put back before the function ends. |
+| `TAKE(l->v)` | expression | Takes something owned out and leaves NULL or zero there. Also for a whole struct: `TAKE(a->v[i])`. |
+| `FROM(x)` | result | Borrowed: valid as long as `x` is, and until `x` changes what it owns. `FROM(a, b)`: from either. `FROM(0)`: from a global, or written in the program. |
+| `INTO(x)` | parameter | This pointer (or struct with pointers) is stored in `x`, so it has to live as long as `x`. |
+| `OPT` | pointer | May be NULL. |
+| `COUNT(n)` | pointer | Points to `n` elements. Without it, to one. |
+| `TEXT` | `char` pointer | Text with a zero at its end. In a struct: `const char *s TEXT` holds only `"..."` from the program; `const char *s OWNED TEXT` owns it. |
+| `WITH(c)` | parameter | What the caller has to make sure of. |
+| `GIVES(c)` | function | What is true of the result, called `it`. |
+| `ATMOST(n)` | member | Never more than `n`. |
+| `WHEN(c)` | union member | May only be used while `c` is true. What `c` looks at changes only together with the whole struct. |
+| `UNSAFE` | function | Not checked, trusted, and always listed. Like `unsafe` in Rust. |
+
+`BELOW(n)` is short for `WITH(x < n)`. `GROWS`, `FACT`, `EACH` and the others in `include/notes.h` still work, but need the
+slow prover.
+
+## The rules
+
+1. Memory has one owner. Using it after it is freed or given away is an error, also through loops, `switch` and `goto`.
+2. Only an owner may free. A pointer without `OWNED` is borrowed.
+3. A borrowed pointer may not outlive what it points into: freed memory, a list that may have grown, or a block that ended.
+4. While a function may change what `x` owns, no other argument may point into `x`.
+5. `const` goes all the way down: through a `const` pointer nothing can be freed or replaced. A `const` local only borrows.
+6. A pointer and its `COUNT` change together: `*l = (struct list){v, n, cap};`
+7. No reading memory as another type, no numbers that become pointers, no removing `const`.
+8. Memory from `malloc` and `realloc`, and all locals, start as zero.
+9. A struct can hold borrowed pointers and be passed, returned and copied. The tool follows how long they are valid. A struct
+   that owns something is moved, not copied: the old one cannot be used afterwards.
+10. A function pointer only takes a function with the same types **and the same notes**. Calling a NULL one stops the program.
+11. All memory owned by globals and `static`s counts as one owner. After calling a function that uses such a global (also
+    through others, a function pointer or another file), nothing borrowed from it may be used.
+12. A global may not hold a borrowed pointer.
+13. Nothing is promised to GCC without proof: `restrict` is ignored, attributes such as `noreturn` or `packed`, most
+    `#pragma`s and flags such as `-Ofast` are refused.
+14. A function without source here must be `UNSAFE`. About 110 library functions are known: memory, `str...`, `ctype.h`,
+    `math.h`, files (`fopen fgets fread fprintf fclose`...), `printf snprintf sscanf`. Not `sprintf`, `gets`, `strtok`, `qsort`.
+
+## Threads
+
+`#include "parallel.h"`. It also works in plain C, without the checks.
+
+```c
+struct shared { mutex m; long total GUARDED(m); _Atomic size_t next; const int limit; };
+struct job { struct shared *s; const int *in COUNT(n); int *out COUNT(n); size_t n; };
+
+void work(struct job *j)
+{
+    struct shared *s = j->s; long mine = 0;
+    for (size_t i = 0; i < j->n; i++) { j->out[i] = j->in[i] * 2; mine += j->in[i]; }
+    lock(&s->m); s->total += mine; unlock(&s->m);
+}
+
+parallel(work, jobs, n);      /* work(&jobs[i]) for every i < n, on all cores; returns when all are done */
+```
+
+- **Memory of a job:** two jobs may read the same memory. If one can write or free it, no other job may reach it. This is asked once, before the threads start, and stops the program if it does not hold.
+- **Shared and written:** only a struct of `_Atomic` numbers, `mutex`es, `const` numbers, and members that are `GUARDED(m)`.
+- **`GUARDED(m)`:** may only be used where `m` is locked on every way there. Use it through a pointer variable that does not change, as `s` above. `lock` and `unlock` belong in the same function.
+- **What can be `GUARDED`:** numbers, `OWNED` pointers, and arrays and structs of those, all the way down. No borrowed pointers, and no `mutex` or `_Atomic` inside it. A pointer with a `COUNT` goes in a struct with its length, and that struct is `GUARDED`.
+- **Pointers into it** end at `unlock`, like the guard of a `Mutex` in Rust. What is taken out without `TAKE` has to be put back before that. What you give to it belongs to it: older pointers to that memory end too.
+- **Sleeping until there is work:** a `condition` is all zero at the start too. `wait_on(&s->more, &s->m);` sleeps until another thread calls `wake_one(&s->more);` or `wake_all(&s->more);`. `m` has to be locked. It is unlocked during the sleep, so pointers into what it guards end there, as at `unlock`. It can wake up for nothing, so ask again in a loop.
+- **Not longer than:** `wait_until(&s->more, &s->m, end);` also stops sleeping when `time_ms()` is `end`. `time_ms()` gives milliseconds from a clock that only goes forward.
+- **Globals in a thread:** only constant ones, `_Atomic` ones, `mutex`es and `GUARDED` ones. The same goes for every function the thread calls, in all files.
+- **A `mutex`** starts as zero, and needs no init or destroy. A struct with one cannot be copied or overwritten as a whole.
+- **More pointers behind a pointer** (a tree): jobs may all read it (`const`) if the job has no other pointer to write through, or each may own its own.
+- **Not in a thread:** calls through pointers, `exit`, `rand`, `getenv`, `strerror`, `perror`, `system`.
+- **A note on a function** (`COUNT`, `WITH`, `GIVES`) cannot use something `GUARDED` or `_Atomic`.
+- `atomic_fetch_add` and the like, `atomic_load`, `atomic_store`, `atomic_exchange` and `atomic_compare_exchange_strong`/`_weak` work, for numbers.
+
+A list that all threads add to, with the `push` of the example below:
+
+```c
+struct shared { mutex m; struct list l GUARDED(m); };
+
+void work(struct job *j)
+{
+    struct shared *s = j->s;
+    lock(&s->m);
+    push(&s->l, 5);
+    int *p = &s->l.v[0];
+    unlock(&s->m);
+    *p = 1;          /* error: p is used, but what it points into is GUARDED by s->m, which was unlocked */
+}
+
+lock(&s.m); struct list l = TAKE(s.l); unlock(&s.m);      /* take all of it out: now it is yours */
+```
+
+A queue: threads without work sleep.
+
+```c
+struct shared { mutex m; condition more; struct list l GUARDED(m); };
+
+lock(&s->m);                                              /* put something in */
+push(&s->l, 5);
+unlock(&s->m);
+wake_one(&s->more);
+
+lock(&s->m);                                              /* take something out */
+while (!s->l.n) wait_on(&s->more, &s->m);
+int x = s->l.v[s->l.n - 1];
+s->l.n--;
+unlock(&s->m);
+```
+
+The same, but give up after 100 milliseconds:
+
+```c
+long long end = time_ms() + 100;
+lock(&s->m);
+while (!s->l.n && time_ms() < end) wait_until(&s->more, &s->m, end);
+if (s->l.n) s->l.n--;                                     /* ask what happened: it can be both late and there */
+unlock(&s->m);
+```
+
+There may be more jobs than cores: if a thread goes to sleep while a job has not started yet, an extra thread starts for it.
+
+All files of a program have to declare a shared global, struct or function in the same way.
+
+## Example
+
+```c
+struct list { int *v OWNED OPT COUNT(cap); size_t n, cap; };
+
+void push(struct list *l, int x)
+{
+    if (l->n == l->cap) {
+        size_t n = l->n, cap = l->cap ? l->cap * 2 : 4;
+        int *v OWNED = l->v;                                    /* take it out */
+        v = realloc(v, cap * sizeof *v);
+        if (!v) abort();
+        *l = (struct list){v, n, cap};                          /* put it back */
+    }
+    l->v[l->n] = x;
+    l->n++;
+}
+int *at(struct list *l, size_t i) FROM(l) { return &l->v[i]; }
+
+int *p = at(&l, 0);
+push(&l, 5);
+*p = 1;              /* error: p is used, but push() may have freed what it points into */
+```
+
+## What it does not promise
+
+- **Threads outside `parallel()`.** Only `parallel()` starts threads. The runtime in `include/parallel_run.h` is trusted, and only tested on Windows. A deadlock is possible, as in Rust: the program then hangs. So does one that sleeps and is never woken.
+- **`UNSAFE` functions**, the C library itself, and unchecked code that calls checked functions with wrong arguments.
+- **Leaks and wrong answers.** Rust does not rule these out either. A full stack stops the program cleanly (tested on Windows).
+- **The tool itself** is new. It is tested with small programs, planted bugs and random attacks (`prover/attack.py`), not proved.
+  Holes were found and closed this way, so more may be left.
+
+## Safe code that is refused today
+
+`pthread_create` and `CreateThread` (use `parallel()`), `goto` backwards, arrays of pointers that change, borrowed pointers in globals, arrays whose size is not
+constant, structs with a flexible array at the end, unions without `WHEN`, `qsort` and other functions that take `void *`,
+functions with `...` of your own, `setjmp`, assembly, and structures with two owners (a doubly linked list, a graph with
+pointers: use indexes, as in Rust). There is no `Rc`, and no generics: that stays C.
+
+## Speed
+
+A simple inner loop (`for (..; j < n; j++)`, indexes that go up with `j`) is checked once before it starts, and then runs
+without checks. Other checks in an innermost loop can stop the compiler from using vector instructions. Give a row to a small
+function (`&a[i * n]` with `COUNT(n)`) and it is checked once a row. `prover/programs/bench.py` measures it, also against Rust.
+
+GCC itself can be wrong: GCC 16.1 can delete a bounds check at `-O2` (`prover/gcc_ivopts_bug.c`). `crust` turns that step off.

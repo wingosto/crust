@@ -1,0 +1,5 @@
+__pycache__/
+prover/holes/
+*.exe
+*.o
+*.obj
