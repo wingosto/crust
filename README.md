@@ -54,3 +54,7 @@ GitHub runs them on Windows, Linux (x86-64 and ARM) and macOS (ARM) after every 
 
 `crust` is new. It is tested, not proved, and holes were found and closed along the way, so there may be more.
 What it leaves out is listed at the end of [RULES.md](RULES.md).
+
+## License
+
+[MIT](LICENSE)
