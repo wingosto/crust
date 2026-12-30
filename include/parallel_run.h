@@ -3,7 +3,8 @@
 #define PARALLEL_RUN_H
 #define PAR_FN_ static __attribute__((unused))
 typedef __SIZE_TYPE__ par_size_;
-struct par_all_ { void (*run)(void *); char *jobs; par_size_ size, n, next, extra, coming; struct par_all_ *outer; };      /* extra: threads started while others sleep. coming: those without a job yet */
+/* extra: threads started while others sleep. coming: those without a job yet. last: the extra thread that ended last, if any did (ended) */
+struct par_all_ { void (*run)(void *); char *jobs; par_size_ size, n, next, extra, coming; struct par_all_ *outer; void *last; int ended; };
 #ifdef PAR_TEST_                                             /* race.c: watches every access */
 extern void par_test_go_(void *, int), par_test_job_(void *, par_size_, int), par_test_lock_(void *, int);
 #else
@@ -40,6 +41,9 @@ PAR_FN_ long long par_time_(void) { long long t = 0, f = 1; par_ticks_(&t); par_
 extern void *__stdcall par_create_(void *, par_size_, unsigned long (__stdcall *)(void *), void *, unsigned long, unsigned long *) __asm__("CreateThread");
 extern unsigned long __stdcall par_wait_(void *, unsigned long) __asm__("WaitForSingleObject");
 extern int __stdcall par_close_(void *) __asm__("CloseHandle");
+extern void *__stdcall par_process_(void) __asm__("GetCurrentProcess");
+extern void *__stdcall par_this_(void) __asm__("GetCurrentThread");
+extern int __stdcall par_copy_(void *, void *, void *, void **, unsigned long, int, unsigned long) __asm__("DuplicateHandle");
 extern unsigned long __stdcall par_cores_(unsigned short) __asm__("GetActiveProcessorCount");
 PAR_FN_ void *par_ask_(void **at, const char *name) {      /* a function of Windows, looked up once; two threads may both do that and find the same */
     void *f = __atomic_load_n(at, __ATOMIC_ACQUIRE); if (!f) { f = par_find_(par_module_("kernelbase.dll"), name); __atomic_store_n(at, f, __ATOMIC_RELEASE); } return f;
@@ -56,7 +60,8 @@ typedef void *par_id_;
 #define PAR_CORES_() par_cores_(0xffff)
 #define PAR_START_(t, run, a) ((t = par_create_(0, 0, run, a, 0, 0)) != 0)
 #define PAR_JOIN_(t) (par_wait_(t, 0xffffffffu), par_close_(t))
-#define PAR_LEAVE_(t) par_close_(t)
+#define PAR_LEAVE_(t) par_close_(t)                          /* the thread itself makes another one, for who waits for it */
+#define PAR_SELF_(t) par_copy_(par_process_(), par_this_(), par_process_(), &t, 0, 0, 2)
 #else
 struct par_when_ { long s, ns; };
 extern int par_clock_(int, struct par_when_ *) PAR_NAME_("clock_gettime");
@@ -91,12 +96,13 @@ extern long par_conf_(int) PAR_NAME_("sysconf");
 typedef void *par_id_;                                       /* a number on Linux, just as big */
 extern int par_create_(par_id_ *, const void *, void *(*)(void *), void *) PAR_NAME_("pthread_create");
 extern int par_join_(par_id_, void **) PAR_NAME_("pthread_join");
-extern int par_detach_(par_id_) PAR_NAME_("pthread_detach");
+extern par_id_ par_self_(void) PAR_NAME_("pthread_self");
 #define PAR_RUNS_(name, body) PAR_FN_ void *name(void *a) { body((struct par_all_ *)a); return 0; }
 #define PAR_CORES_() par_conf_(PAR_ONLINE_)
 #define PAR_START_(t, run, a) (!par_create_(&t, 0, run, a))
 #define PAR_JOIN_(t) par_join_(t, 0)
-#define PAR_LEAVE_(t) par_detach_(t)
+#define PAR_LEAVE_(t) ((void)(t))
+#define PAR_SELF_(t) (t = par_self_(), 1)
 #endif
 PAR_FN_ inline void par_pause_(void) {
 #if defined __x86_64__ || defined __i386__
@@ -141,11 +147,15 @@ PAR_FN_ void par_rest_(struct condition_ *c, struct mutex_ *m, void (*help)(void
     par_give_(m); if (help) help(); par_doze_(c, was, end); __atomic_fetch_sub(s + 1, 1, __ATOMIC_SEQ_CST); par_take_(m);
 }
 #define PAR_QUIET_ __attribute__((unused, noinline, no_sanitize("thread"))) static
+/* Every extra thread waits for the one that ended before it, and parallel() for the last. So none is left when parallel() returns:
+ * if main() ends while a thread is still going away, Windows can lose what printf() has not written yet. */
 PAR_QUIET_ void par_extra_(struct par_all_ *a) {
-    par_size_ i = par_next_(a);
+    par_size_ i = par_next_(a); par_id_ me = 0, before = 0; int known = PAR_SELF_(me), wait = 0;
     par_take_(&par_live_.m); a->coming--; par_give_(&par_live_.m);
     if (i < a->n) { par_test_job_(a, i, 1); a->run(a->jobs + i * a->size); par_test_job_(a, i, 0); par_work_(a); }
-    par_take_(&par_live_.m); a->extra--; par_wake_(&par_live_.done, 1); par_give_(&par_live_.m);      /* from here on a may be gone */
+    par_take_(&par_live_.m); if (known) { wait = a->ended; before = a->last; a->last = me; a->ended = 1; }
+    a->extra--; par_wake_(&par_live_.done, 1); par_give_(&par_live_.m);      /* from here on a may be gone */
+    if (wait) PAR_JOIN_(before);
 }
 PAR_RUNS_(par_second_, par_extra_)
 PAR_QUIET_ void par_help_(void) {
@@ -164,11 +174,12 @@ PAR_QUIET_ void par_leave_(struct par_all_ *a) {
     par_take_(&par_live_.m); while (a->extra) par_rest_(&par_live_.done, &par_live_.m, 0, 0);
     struct par_all_ **p = &par_live_.first; while (*p != a) p = &(*p)->outer;
     *p = a->outer; par_give_(&par_live_.m);
+    if (a->ended) PAR_JOIN_(a->last);
 }
 /* A thread that cannot start is no problem: the others, and the caller, do all the jobs. */
 PAR_FN_ void par_go_(void (*run)(void *), void *jobs, par_size_ size, par_size_ n) {
     if (!n) return;
-    struct par_all_ a = {run, (char *)jobs, size, n, 0, 0, 0, 0}; par_id_ t[256]; int k = 0; par_test_go_(&a, 1); par_enter_(&a); long c = (long)PAR_CORES_(); if (c > 256) c = 256;
+    struct par_all_ a = {run, (char *)jobs, size, n, 0, 0, 0, 0, 0, 0}; par_id_ t[256]; int k = 0; par_test_go_(&a, 1); par_enter_(&a); long c = (long)PAR_CORES_(); if (c > 256) c = 256;
     while (k + 1 < c && (par_size_)k + 1 < n && PAR_START_(t[k], par_thread_, &a)) k++;
 #ifdef PAR_TEST_
     if (!k)                                                 /* so that no job runs on the stack of another */
