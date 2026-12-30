@@ -333,7 +333,7 @@ static int arrays(struct reader *r, int base, size_t from)
 static struct decl pointer_to(struct reader *r, int base, int need)      /* (*name[n])(params) or (*name)[n] */
 {
     struct decl d = {0}; int fixed = 0; size_t from = r->tmp.n;
-    take(r); want(r, W_MUL);
+    take(r); attributes(r); want(r, W_MUL); attributes(r);
     while (!r->bad && flags_of(cur(r)) & QUAL) fixed |= take(r) == W_CONST;
     d.name = cur_kind(r) == T_ID ? named(r) : W_NONE;
     if (!d.name && need) no(r, "expected a name");
@@ -364,7 +364,7 @@ static struct decl declarator_(struct reader *r, int base, int need)
     }
     attributes(r);
     if (r->bad) return d;
-    if (cur(r) == W_LPAR && (next(r) == W_MUL || next(r) == W_LPAR)) return pointer_to(r, base, need);
+    if (cur(r) == W_LPAR && (next(r) == W_MUL || next(r) == W_LPAR || next(r) == W_ATTRIBUTE)) return pointer_to(r, base, need);
     d.name = cur_kind(r) == T_ID && !(flags_of(cur(r)) & NOTE) && cur(r) != W_ATTRIBUTE ? named(r) : W_NONE;
     if (!d.name && need) no(r, "expected a name");
     if (cur(r) == W_LPAR && !r->bad) {
@@ -409,6 +409,15 @@ static int expr(struct reader *r)
     int e = assign(r);
     while (got(r, W_COMMA)) { int b = assign(r); e = pairs_of(r, E_COMMA, 0, e, b); }
     return e;
+}
+static int bare_of(const struct reader *r, int e) { while (r->nodes.v[e].k == E_PAR) e = r->nodes.v[e].a; return e; }
+static int nothing_of(const struct reader *r, int e)      /* a = b = 0: the 0, or 0 when it is something else */
+{
+    int z = bare_of(r, e); struct node n = r->nodes.v[z];
+    while (n.k == E_SET && n.s == W_SET) { z = bare_of(r, n.b); n = r->nodes.v[z]; }
+    int v = z;
+    while (n.k == E_CAST) n = r->nodes.v[bare_of(r, n.a)];
+    return n.k == E_NUM && n.s == W_ZERO ? v : 0;
 }
 static int assign(struct reader *r)
 {
@@ -557,7 +566,15 @@ static int decl(struct reader *r, struct node w)
 static int simple(struct reader *r, struct node w)
 {
     if (got(r, W_SEMI)) w.k = S_EMPTY;
-    else { w.k = S_EXPR; w.a = expr(r); want(r, W_SEMI); }
+    else { w.k = S_EXPR; w.a = expr(r); want(r, W_SEMI);
+        int v = r->bad ? 0 : nothing_of(r, w.a); struct node n = r->nodes.v[w.a];
+        if (v && n.k == E_SET && bare_of(r, n.b) != v) {      /* a = b = 0; is b = 0; a = 0; */
+            size_t from = r->tmp.n; struct node all = w;
+            while (!r->bad && n.k == E_SET) { struct node one = w; one.a = pairs_of(r, E_SET, W_SET, n.a, v); int s = make(r, one); ints_add(&r->tmp, s); n = r->nodes.v[bare_of(r, n.b)]; }
+            for (size_t i = from, j = r->tmp.n; i + 1 < j; i++) { j--; int s = r->tmp.v[i]; r->tmp.v[i] = r->tmp.v[j]; r->tmp.v[j] = s; }
+            all.k = S_BLOCK; all.n = (int)(r->tmp.n - from); all.at = keep(r, from); return make(r, all);
+        }
+    }
     return make(r, w);
 }
 static int stmt(struct reader *r);

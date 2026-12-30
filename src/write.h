@@ -251,6 +251,9 @@ static void plainset(struct reader *r, int e)
 {
     int k = kind_at(r, e); struct node x = snd(r, e);
     if (r->bad) return;
+    int whole = typ(r, e);
+    if (!r->bad && ty(r, real(r, whole)).fixed) no(r, "changes something const");
+    if (r->bad) return;
     if (k == Y_PTR || k == Y_ARR || k == Y_FUNC) { no(r, k == Y_FUNC ? "arithmetic on a function" : "steps a pointer"); return; }
     int tag = k == Y_INT ? tag_of(r, e) : 0;
     if (tag) wrong(r, "", x.s, " says what is in ", tag, ": they can only change together, in one assignment of the struct");
@@ -440,6 +443,12 @@ static int reborn(struct reader *r, int a, int e)      /* memory that is zero, o
     int t = typ(r, p);
     return !r->bad && same(r, a, to_of(r, t));
 }
+static int says_text(struct reader *r, int e)      /* it can be text written in the program */
+{
+    struct node n = snd(r, e);
+    return n.k == E_STR || n.k == E_IF && (says_text(r, n.b) || says_text(r, n.c)) || (n.k == E_CAST || n.k == E_BIN) && says_text(r, n.a);
+}
+static void lost(struct reader *r, int e) { if (says_text(r, e)) no(r, "\"...\" may not be written to: this has to be a const char *"); else no(r, "takes const away"); }
 static int length_as(struct reader *r, int to, int e, int inner)      /* the same after converting it to another type, with whether that is allowed at all */
 {
     if (r->bad) return 0;
@@ -449,7 +458,7 @@ static int length_as(struct reader *r, int to, int e, int inner)      /* the sam
     struct type t = ty(r, real(r, to)), f = ty(r, real(r, from));
     if (f.k != Y_PTR && f.k != Y_ARR) { no(r, "a number becomes a pointer"); return 0; }
     int fixed = ty(r, real(r, t.to)).fixed;
-    if (ty(r, real(r, f.to)).fixed && !fixed) { no(r, "takes const away"); return 0; }
+    if (ty(r, real(r, f.to)).fixed && !fixed) { lost(r, e); return 0; }
     int n = inner ? inner : length(r, e), a = real(r, t.to), b = real(r, f.to), ka = ty(r, a).k, kb = ty(r, b).k;
     if ((ka == Y_VOID || ka == Y_INT) && !inner && holds(r, b, H_RAW) && !ty(r, t.to).fixed) no(r, "memory with pointers in it becomes plain memory");
     if (r->threaded && !(ka == kb && ty(r, a).text == ty(r, b).text) && (shares(r, not_guarded(r, f.to)) || kb != Y_VOID && shares(r, t.to))) no(r, "memory that threads share becomes another kind of memory");
@@ -471,6 +480,10 @@ static int static_text(struct reader *r, int e)
     if (n.k != E_MEM && n.k != E_AT && n.k != E_ID) return 0;
     int t = typ(r, e);
     return !r->bad && noted(r, t, W_TEXT) && !noted(r, t, W_OWNED) && !noted(r, t, W_FROM) && !(n.k == E_ID && scope_get(r, n.s));
+}
+static void only_read(struct reader *r, int t, int e)      /* a place of the type t takes text that is written in the program */
+{
+    if (!r->bad && !null(r, e) && !ty(r, real(r, to_of(r, t))).fixed) no(r, "\"...\" may not be written to: this has to be a const char *");
 }
 static int zeroed(struct reader *r, int q, int p, int n, int where)      /* the word p, just stored in a member that owns text, has to have its zero; const, so nobody can take it away later */
 {
@@ -771,7 +784,7 @@ static int fits(struct reader *r, int t, struct node v, int at)      /* the chec
             ints_add(&r->tmp, q); continue;
         }
         if (text) {
-            if (static_text(r, l.e)) continue;
+            if (static_text(r, l.e)) { only_read(r, l.t, l.e); continue; }
             if (p.k == E_MEM) wrong(r, "", p.s, " is TEXT, so it may only point to \"...\" written in the program", 0, "");
             else no(r, "only \"...\" written in the program");
             break;
@@ -810,7 +823,7 @@ static void lasting(struct reader *r, int t, int e, int whose)
     struct node v = nd(r, e); struct leafs ls = {0}; int q = real(r, t), k = ty(r, q).k;
     if (v.k != E_INIT) {
         if (k != Y_PTR) { no(r, "a struct with pointers as one value: write its members out, { {...} }, or put it in afterwards"); return; }      /* nobody would look at what its pointers lead to */
-        if (noted(r, q, W_TEXT) && static_text(r, e)) return;
+        if (noted(r, q, W_TEXT) && static_text(r, e)) { only_read(r, q, e); return; }
         struct node x = snd(r, e), b = x.k == E_UN && x.s == W_AND ? snd(r, x.a) : x;
         while (!r->bad && (b.k == E_AT || b.k == E_MEM) && kind_at(r, b.a) != Y_PTR) b = snd(r, b.a);
         if (r->bad || null(r, e) || x.k == E_STR || b.k == E_ID && map_has(&r->globals, b.s) && real_kind(r, map_get(&r->globals, b.s)) != Y_PTR) return;
@@ -969,7 +982,10 @@ static int arg_code(struct reader *r, int e, int f, int i, const struct map *m, 
     if (k != Y_PTR) { if (is_ptr(r, a)) no(r, "a pointer where something else belongs"); return code(r, a); }
     int nothing = null(r, a), opt = noted(r, t, W_OPT), text = noted(r, t, W_TEXT), count = with_type(r, t, W_COUNT), own = noted(r, t, W_OWNED);
     if (noted(r, t, W_K_FIXED) && map_has(&r->lib, fname)) { if (!nothing) wrong(r, "", fname, "() needs NULL for ", name, " here"); return W_ZERO; }
-    if (text && count < 0 && snd(r, a).k == E_STR) return code(r, a);
+    if (text && count < 0 && snd(r, a).k == E_STR) {
+        if (!ty(r, real(r, ty(r, rt).to)).fixed) wrong(r, "\"...\" may not be written to: ", name, " has to be a const char *", 0, "");
+        return code(r, a);
+    }
     if (nothing) { if (!opt) wrong(r, "null for ", name, ", which has no OPT", 0, ""); return code(r, a); }
     if (!is_ptr(r, a)) { no(r, "a number where a pointer belongs"); return 0; }
     if (!pure(r, a)) no(r, "a pointer argument with side effects");
@@ -998,8 +1014,8 @@ static int arg_code(struct reader *r, int e, int f, int i, const struct map *m, 
         spot = number_of(r, spot);
         int q = opt ? FILL("($ ? STR_($, $, $) : 0)", p, p, l, spot) : FILL("STR_($, $, $)", p, l, spot);
         if (!fixed) { int s = spelled(r, ptr_to(r, to), W_NONE); q = FILL("($)$", s, q); }
-        if (fname == W_F_SNPRINTF) {
-            int d0 = code(r, arg(r, call, 0)), n0 = code(r, arg(r, call, 1)), d1 = code(r, arg(r, call, 0));
+        if (fname == W_F_SNPRINTF || fname == W_F_SPRINTF) {
+            int d0 = code(r, arg(r, call, 0)), n0 = fname == W_F_SPRINTF ? length(r, arg(r, call, 0)) : code(r, arg(r, call, 1)), d1 = code(r, arg(r, call, 0));
             int w = FILL("(__UINTPTR_TYPE__)($) >= (__UINTPTR_TYPE__)($) + ($) || (__UINTPTR_TYPE__)($) + $ <= (__UINTPTR_TYPE__)($)", p, d0, n0, p, l, d1);
             w = need(r, w, "over", name, e); ints_add(pre, w);
         }
@@ -1045,6 +1061,14 @@ static int call_code(struct reader *r, int e)
         else { int g = code(r, n.a), q = need(r, intern(r, "f_ != 0"), "call", 0, e); x = FILL("({ __auto_type f_ = $; $; f_; })($)", g, q, all); }
         if (knows(r, e, intern(r, "strcpy"))) x = FILL("({ char *d_ = $; const char *q_ = $; __builtin_memmove(d_, q_, __builtin_strlen(q_) + 1); d_; })", a0, a1);
         if (knows(r, e, intern(r, "strcat"))) x = FILL("({ char *d_ = $; const char *q_ = $; __builtin_memmove(d_ + __builtin_strlen(d_), q_, __builtin_strlen(q_) + 1); d_; })", a0, a1);
+        if (knows(r, e, W_F_SPRINTF)) {      /* no more than there is room for, and then it has to have been all */
+            int d = arg(r, n, 0), few = single(r, d);
+            if (few) wrong(r, "", few, " is used as an array, and without a note it points to one char: write COUNT(...) after it", 0, "");
+            size_t at = r->tmp.n;
+            for (size_t i = 1; i < out.n; i++) { int o = out.v[i]; ints_add(&r->tmp, o); }
+            int rest = join(r, at, ", "), l = length(r, d), q = need(r, intern(r, "k_ < 0 || (size_t)k_ < n_"), "fits", name, e);
+            x = FILL("({ size_t n_ = $; int k_ = snprintf($, n_, $); $; k_; })", l, a0, rest, q);
+        }
         if (knows(r, e, W_F_MALLOC)) x = FILL("calloc(1, $)", a0);
         if (knows(r, e, W_F_REALLOC)) {
             int p = arg(r, n, 0), old = null(r, p) ? 0 : length(r, p), t = r->kids.v[ty(r, map_get(&r->known, W_F_FREE)).params + 1];
@@ -1221,7 +1245,7 @@ static int cast_code(struct reader *r, int e)
             if (!is_ptr(r, n.a)) no(r, "a number becomes a pointer");
             length_as(r, n.t, n.a, 0);
             int f = typ(r, n.a);
-            if (!r->bad && ty(r, to_of(r, f)).fixed && !ty(r, t.to).fixed) no(r, "takes const away");
+            if (!r->bad && ty(r, to_of(r, f)).fixed && !ty(r, t.to).fixed) lost(r, n.a);
         }
     } else if (t.k != Y_INT) no(r, "a strange cast");
     int s = spelled(r, n.t, W_NONE), x = code(r, n.a);
@@ -1247,6 +1271,7 @@ static int regrow(struct reader *r, int x, int b, int op)      /* s->p = ... */
     }
     if (plain_set && text) {
         if (count >= 0 || !static_text(r, b)) wrong(r, "", n.s, " is TEXT, so it may only point to \"...\" written in the program", 0, "");
+        only_read(r, q, b);
         if (null(r, b) && !opt) wrong(r, "null for ", n.s, ", which has no OPT", 0, "");
         int p = place_code(r, x), v = code(r, b);
         return FILL("($ = $)", p, v);

@@ -144,7 +144,7 @@ static int pragma_ok(const char *s COUNT(n), size_t n)
     i = spaces(s, n, i + 6);
     if (stands(s, n, i, "GCC") && i + 3 < n && is_space(s[i + 3])) {
         i = spaces(s, n, i + 3);
-        return whole_word(s, n, i, "diagnostic") || whole_word(s, n, i, "unroll") || whole_word(s, n, i, "warning") || whole_word(s, n, i, "error") || whole_word(s, n, i, "poison");
+        return whole_word(s, n, i, "diagnostic") || whole_word(s, n, i, "visibility") || whole_word(s, n, i, "unroll") || whole_word(s, n, i, "warning") || whole_word(s, n, i, "error") || whole_word(s, n, i, "poison");
     }
     return whole_word(s, n, i, "message") || whole_word(s, n, i, "region") || whole_word(s, n, i, "endregion") || whole_word(s, n, i, "once");
 }

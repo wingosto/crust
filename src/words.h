@@ -39,7 +39,7 @@
     X(SIZEOF, "sizeof", VECWORD) X(IF, "if", 0) X(ELSE, "else", 0) X(WHILE, "while", 0) X(FOR, "for", 0) X(DO, "do", 0) X(SWITCH, "switch", 0) X(CASE, "case", 0) X(DEFAULT, "default", 0) \
     X(BREAK, "break", 0) X(CONTINUE, "continue", 0) X(GOTO, "goto", 0) X(RETURN, "return", 0) \
     X(UNUSED, "unused", HARMLESS) X(MAYBE_UNUSED, "maybe_unused", HARMLESS) X(USED, "used", HARMLESS) X(NOINLINE, "noinline", HARMLESS) X(ALWAYS_INLINE, "always_inline", HARMLESS) X(COLD, "cold", HARMLESS) X(HOT, "hot", HARMLESS) \
-    X(FLATTEN, "flatten", HARMLESS) X(DEPRECATED, "deprecated", HARMLESS) X(WARN_UNUSED, "warn_unused_result", HARMLESS) X(NODISCARD, "nodiscard", HARMLESS) X(FALLTHROUGH, "fallthrough", HARMLESS) X(FORMAT, "format", HARMLESS) \
+    X(CDECL, "cdecl", HARMLESS) X(STDCALL, "stdcall", HARMLESS) X(DLLEXPORT, "dllexport", HARMLESS) X(VISIBILITY, "visibility", HARMLESS) X(FLATTEN, "flatten", HARMLESS) X(DEPRECATED, "deprecated", HARMLESS) X(WARN_UNUSED, "warn_unused_result", HARMLESS) X(NODISCARD, "nodiscard", HARMLESS) X(FALLTHROUGH, "fallthrough", HARMLESS) X(FORMAT, "format", HARMLESS) \
     X(GNU_PRINTF, "gnu_printf", HARMLESS) X(PRINTF, "printf", HARMLESS | FORMATF) X(SCANF, "scanf", HARMLESS | FORMATF) X(MS_PRINTF, "ms_printf", HARMLESS) \
     X(VECTOR, "vector_size", VECWORD) X(VECTOR2, "__vector_size__", VECWORD) X(U8, "uint8_t", VECWORD) X(I8, "int8_t", VECWORD) X(U16, "uint16_t", VECWORD) X(I16, "int16_t", VECWORD) X(U32, "uint32_t", VECWORD) X(I32, "int32_t", VECWORD) X(U64, "uint64_t", VECWORD) X(I64, "int64_t", VECWORD) \
     X(STDIN, "stdin", 0) X(STDOUT, "stdout", 0) X(STDERR, "stderr", 0) X(STDINP, "__stdinp", 0) X(STDOUTP, "__stdoutp", 0) X(STDERRP, "__stderrp", 0) \
@@ -49,7 +49,7 @@
     X(AT_SWAP, "__atomic_exchange_n", THREAD | ATOMF) X(AT_CAS, "__atomic_compare_exchange_n", THREAD | ATOMF) \
     X(F_FREE, "free", KNOWNF) X(F_MALLOC, "malloc", KNOWNF) X(F_CALLOC, "calloc", KNOWNF) X(F_REALLOC, "realloc", KNOWNF) X(F_MEMCPY, "memcpy", KNOWNF) X(F_MEMMOVE, "memmove", KNOWNF) X(F_MEMCMP, "memcmp", KNOWNF) X(F_MEMSET, "memset", KNOWNF) \
     X(F_STRLEN, "strlen", KNOWNF) X(F_STRCMP, "strcmp", KNOWNF) X(F_PUTS, "puts", KNOWNF) X(F_PUTCHAR, "putchar", KNOWNF) X(F_GETCHAR, "getchar", KNOWNF) X(F_ABORT, "abort", KNOWNF) X(F_EXIT, "exit", KNOWNF) X(F_CTZ, "__builtin_ctz", KNOWNF) \
-    X(F_FPRINTF, "fprintf", FORMATF) X(F_SNPRINTF, "snprintf", FORMATF) X(F_FSCANF, "fscanf", FORMATF) X(F_SSCANF, "sscanf", FORMATF) \
+    X(F_FPRINTF, "fprintf", FORMATF) X(F_SNPRINTF, "snprintf", FORMATF) X(F_SPRINTF, "sprintf", FORMATF) X(F_FSCANF, "fscanf", FORMATF) X(F_SSCANF, "sscanf", FORMATF) \
     X(MAIN, "main", 0) X(ZEROED, "zero", 0) X(K_UNSAFE, "unsafe", 0) X(K_ATMOST, "atmost", 0) X(K_INTO, "into", 0) X(K_FIXED, "fixed", 0) X(K_ENDS, "ends", 0) X(K_WITH, "with", 0) X(K_BELOW, "below", 0) X(K_GIVES, "gives", 0) \
     X(SIZE_T, "size_t", 0) X(PTRDIFF_T, "ptrdiff_t", 0) X(TIME_T, "time_t", 0) X(CLOCK_T, "clock_t", 0) X(T_FILE, "FILE", 0) X(UCHAR, "unsigned char", 0) X(SCHAR, "signed char", 0) \
     X(V_A, "a", 0) X(V_B, "b", 0) X(V_C, "c", 0) X(V_D, "d", 0) X(V_F, "f", 0) X(V_N, "n", 0) X(V_P, "p", 0) X(V_S, "s", 0) X(V_X, "x", 0) X(V_F0, "f_", 0) X(V_D0, "d_", 0) X(V_N0, "n_", 0) X(ONE, "1", 0) X(STAR, "[]*", 0)

@@ -25,7 +25,7 @@ It works as in Rust:
 | `INTO(x)` | parameter | This pointer (or struct with pointers) is stored in `x`, so it has to live as long as `x`. |
 | `OPT` | pointer | May be NULL. |
 | `COUNT(n)` | pointer | Points to `n` elements. Without it, to one: using such a parameter as an array or as text is an error that says which note is missing. |
-| `TEXT` | `char` pointer | Text with a zero at its end. In a struct: `const char *s TEXT` holds only `"..."` from the program; `const char *s OWNED TEXT` owns it. |
+| `TEXT` | `char` pointer | Text with a zero at its end. `"..."` in the program is `const`: a `char *` may not point to it. In a struct: `const char *s TEXT` holds only `"..."` from the program; `const char *s OWNED TEXT` owns it. |
 | `WITH(c)` | parameter | What the caller has to make sure of. |
 | `GIVES(c)` | function | What is true of the result, called `it`. |
 | `ATMOST(n)` | member | Never more than `n`. |
@@ -62,7 +62,7 @@ that the function changes. An argument that the call itself may change is read o
 13. Nothing is promised to GCC without proof: `restrict` is ignored, attributes such as `noreturn` or `packed`, most
     `#pragma`s and flags such as `-Ofast` are refused.
 14. A function without source here must be `UNSAFE`. About 110 library functions are known: memory, `str...`, `ctype.h`,
-    `math.h`, files (`fopen fgets fread fprintf fclose`...), `printf snprintf sscanf`, and `assert`. Not `sprintf`, `gets`, `strtok`, `qsort`.
+    `math.h`, files (`fopen fgets fread fprintf fclose`...), `printf snprintf sscanf`, `sprintf` (the program stops when the text does not fit), and `assert`. Not `gets`, `strtok`, `qsort`.
 
 ## Threads
 

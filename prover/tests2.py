@@ -238,7 +238,7 @@ R={
 'signal':m('signal(SIGINT, 0); return 0;','#include <signal.h>'),
 'atexit':m('atexit(bye); return 0;','void bye(void) { }'),
 'qsort_bad':m('int a[3] = {3, 2, 1}; qsort(a, 9, sizeof a[0], cmp); return a[0];','int cmp(const void *a, const void *b) { return 0; }'),
-'sprintf':m('char b[3]; sprintf(b, "%d", 123456); return b[0];'),
+'sprintf':m('char b[9]; int n = 0; sprintf(b, "%n", &n); return n;'),
 'gets':m('char b[3]; gets(b); return b[0];','char *gets(char *);'),
 'own_decl':m('char b[3]; myfn(b); return b[0];','void myfn(char *);'),
 'own_decl_lib':m('return (int)strlen(5);','size_t strlen(int);'),

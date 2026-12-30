@@ -294,7 +294,7 @@ static int typ_(struct reader *r, int e)
         return 0;
     }
     case E_NUM: case E_CHR: case E_SIZET: case E_SIZEE: return r->t_size;
-    case E_STR: { int size = text_size(r, n.s); return type_new(r, (struct type){.k = Y_ARR, .to = plain(r, Y_INT, W_CHAR), .size = number(r, size)}); }
+    case E_STR: { int size = text_size(r, n.s); return type_new(r, (struct type){.k = Y_ARR, .to = type_new(r, (struct type){.k = Y_INT, .text = W_CHAR, .fixed = 1}), .size = number(r, size)}); }      /* const, though C says otherwise */
     case E_AT: {
         int t = typ(r, n.a);
         if (r->bad) return 0;
@@ -457,11 +457,12 @@ static void print_format(struct reader *r, size_t from, const char *s COUNT(n), 
 }
 static int format_fn(struct reader *r, struct node call, int f)      /* what printf and the like take, with this format */
 {
-    int file = f == W_F_FPRINTF || f == W_F_FSCANF, scan = f == W_SCANF || f == W_F_FSCANF || f == W_F_SSCANF, k = f == W_F_SNPRINTF ? 2 : file || f == W_F_SSCANF; size_t from = r->tmp.n;
+    int file = f == W_F_FPRINTF || f == W_F_FSCANF, scan = f == W_SCANF || f == W_F_FSCANF || f == W_F_SSCANF, k = f == W_F_SNPRINTF ? 2 : file || f == W_F_SSCANF || f == W_F_SPRINTF; size_t from = r->tmp.n;
     struct node a = snd(r, arg(r, call, k));
     if (a.k != E_STR) { if (r->bad) return 0; here(r); put(&r->msg, word(&r->names, f)); put(&r->msg, " needs its format written out"); stop(r); return 0; }
     if (file) param(r, W_V_F, ptr_to(r, plain(r, Y_NAMED, W_T_FILE)));
     if (f == W_F_SSCANF) param(r, W_V_S, with_note(r, star(r, W_CHAR, 1), W_TEXT, 0));
+    if (f == W_F_SPRINTF) param(r, W_V_D0, many(r, W_CHAR, 0, leaf(r, E_NUM, W_ONE)));      /* that all of it fits is asked after it has been written: see call_code */
     if (f == W_F_SNPRINTF) { param(r, W_V_D0, many(r, W_CHAR, 0, leaf(r, E_ID, W_V_N0))); param(r, W_V_N0, plain(r, Y_INT, name_text(&r->names, "unsigned long long"))); }
     param(r, W_V_F0, with_note(r, star(r, W_CHAR, 1), W_TEXT, 0));
     struct text t = {0}, v = {0};

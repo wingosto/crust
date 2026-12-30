@@ -6,6 +6,5 @@ t.c:3: noted2 names its parameters differently in the header  [not read]
 t.c:3: notes for noted3 in two places  [not read]
 t.c:4: expected a type, found '['  [not read]
 t.c:4: expected a type, found '__sum__'  [not read]
-t.c:4: the attribute dllexport: GCC would believe it without proof
 t.c:4: the attribute noreturn: GCC would believe it without proof
 vector_size outside a typedef
