@@ -36,9 +36,9 @@ def typ(t):
     return f"<{t.kind}{' const' if t.const else ''} '{t.text}' {node(t.n)} ({' '.join(f'{n}:{typ(q)}' for n, q in t.params or [])}) {{{' '.join(k if v is True or v == 1 else f'{k}={node(v)}' for k, v in t.notes.items())}}} {typ(t.to)}>"
 WORDS_OF = {}
 def fresh(path):
-    """A file split into words, not read yet. Words do not change, so both comparisons use the same ones."""
-    if path in WORDS_OF: u = S.Unit(''); u.text, u.t, odd, u.mine, vec = WORDS_OF.pop(path); u.odd, u.vec = list(odd), set(vec); return u
-    WORDS_OF.clear(); u = S.Unit(Path(path).read_bytes().decode('latin-1')); WORDS_OF[path] = u.text, u.t, list(u.odd), u.mine, set(u.vec); return u
+    """A file split into words, not read yet. Words do not change, so all comparisons use the same ones."""
+    if path not in WORDS_OF: WORDS_OF.clear(); u = S.Unit(Path(path).read_bytes().decode('latin-1')); WORDS_OF[path] = u.text, u.t, list(u.odd), u.mine, set(u.vec); return u
+    u = S.Unit(''); u.text, u.t, odd, u.mine, vec = WORDS_OF[path]; u.odd, u.vec = list(odd), set(vec); return u
 def dump(path):
     out = []; p = out.append; sys.setrecursionlimit(4000)
     u = fresh(path)
@@ -114,7 +114,32 @@ def types(path):
         if not line(f'body {n} ', lambda: stmt(u.ast(n))): continue
         u.i = f['brace']; u.scope = [dict(f['t'].params)]; probe(u.asts[n])
     line('used', lambda: ''.join(' ' + x for x in sorted(u.used))); return out
+class Told(S.Owners):
+    """Owners that tells the state after every statement."""
+    out = None
+    def stmt(s, x, st):
+        z = super().stmt(x, st); t = f'S {s.w[1]}'
+        s.out.append(t + ' never' if z is None else t + ''.join(f' [{k} {v}]' for k, v in z[0].items()) + ''.join(f' {k}:' + ''.join(f'{y},' for y in sorted(v)) for k, v in z[1].items() if v)); return z
+def owned(path):
+    """Who owns what in every function."""
+    out = []; sys.setrecursionlimit(4000); S.library(); u = fresh(path)
+    try: u.top()
+    except S.Refuse as e: return [f'REFUSED {e}']
+    except (IndexError, RecursionError, KeyError, ValueError): return ['REFUSED ?']
+    u.used = set(); u.scope = [{}]; u.touch = S.touching(u, ()); u.loose = set(); after = shared(path); out.append('touch' + ''.join(' ' + x for x in sorted(u.touch)))
+    for n, f in u.fns.items():
+        if not f['body'] or u.t[f['brace']].sys or f['tok'].line <= after: continue
+        out.append(f'owners {n}'); u.i = f['brace']; u.scope = [{}]
+        try:
+            f['ast'] = u.ast(n)
+            try: u.begin(n)
+            except S.Refuse: pass      # about a function that is called: for the step that writes the C
+            u.i = f['brace']; u.fn = f; u.main_args(f); u.scope = [dict(f['t'].params)]; o = Told(u, f); o.out = out; o.run(f['ast']); out.append('fine')
+        except S.Refuse as e: out.append('!' + str(e).lstrip('@'))
+        except RecursionError: out.append('!?')
+    return out + [k + ''.join(' ' + x for x in sorted(v)) for k, v in (('loose', u.loose), ('borrows', u.borrows))]
 def clean(lines): return [l for l in lines if not l.startswith(SETS)] + sorted(l for l in lines if l.startswith(SETS))
+DUMP = dump
 def compare(path, c, dump=dump):
     """None, or the first difference"""
     a, b = clean('\n'.join(dump(path)).split('\n')), clean(c.split('\n'))
@@ -122,19 +147,19 @@ def compare(path, c, dump=dump):
         if x == y: continue
         if x.endswith('!?') and y.startswith(x[:-1]): continue
         if x.endswith('REFUSED ?') and y.startswith(x[:-1]): 
-            if x == 'REFUSED ?' or dump is types: return None
+            if x == 'REFUSED ?' or dump is not DUMP: return None
             continue
         i = next((i for i in range(min(len(x), len(y))) if x[i] != y[i]), min(len(x), len(y))); i = max(0, i - 60); return f'Python: {x[i:i + 200]}\n     C: {y[i:i + 200]}'
     return None if len(a) == len(b) else f'{len(a)} lines in Python, {len(b)} in C'
 def many(job):
     exe, paths = job
     bad = []; cs = []
-    for flag in [], ['-t']:
+    for flag in [], ['-t'], ['-o']:
         r = subprocess.run([exe, *flag, *[x for p in paths for x in ('-after', str(shared(p)), p)]], capture_output=True, timeout=60)
         c = r.stdout.decode('latin-1').replace('\r\n', '\n').split('\n=====\n'); cs.append(c)
         if r.returncode or len(c) != len(paths) + 1: return [(paths[min(len(c) - 1, len(paths) - 1)], f'the C version stopped: {r.returncode} {r.stderr[-300:]}')]
     for i, q in enumerate(paths):
-        for c, f in zip(cs, (dump, types)):
+        for c, f in zip(cs, (dump, types, owned)):
             d = compare(q, c[i], f)
             if d: bad.append((q, d)); break
     return bad
@@ -193,6 +218,32 @@ extern int puts(int s); static unsigned strlen(const char *s) { return *s ? 1 : 
 ''', '''
 typedef unsigned long long size_t; typedef int (*op)(int a); typedef int (*rop)(int a) __unsafe__; int risky(int a) __unsafe__ { return a; } int calm(int a) { return a; } static int still(int a) { return a; } int uses(int k, _Atomic int *n, int **p, _Atomic size_t *z) { op a = risky; op b = calm; op c = still; a = k ? risky : calm; a = k ? still : risky; int e = 0; __atomic_compare_exchange_n(n, &e, 1, 0, 5, 5); __atomic_compare_exchange_n(&n[0], &e, 1, 0, 5, 5); __atomic_compare_exchange_n(&z[0], &e, 1, 0, 5, 5); __atomic_fetch_add(&z[0], 1, 5); __atomic_fetch_add(&n[0], 1, 5); __atomic_fetch_sub(z, 1); __atomic_fetch_sub(&z[0], 1); rop q = risky; q = calm; q = k ? risky : risky; __atomic_exchange_n(p, 0, 5); __atomic_exchange_n(&p[0], 0, 5); __atomic_exchange_n(&z[0], 1, 5); __atomic_exchange_n(&k, 1, 5); __atomic_exchange_n(&none, 1, 5); __atomic_fetch_or(); __lock__(n); __time_ms__(); __wait_until__(n, n, 3); __parallel__(uses, n, 2); (&z[0])[0]; return 0; }
 ''']
+# Who owns what: one function for every rule that the tests do not reach. Most of them are wrong on purpose.
+WHO = '''#include "parallel.h"
+struct vw { int *p OPT; }; struct mix { struct list a; struct vw b; struct list v[2]; size_t k; }; struct own2 { int *a OWNED OPT; const int *b OPT; }; struct wrap { struct str s; struct wrap *next OWNED OPT; };
+struct gd { mutex m; condition c; struct list l GUARDED(m); }; int *spare OWNED OPT;
+int psh(struct list *l, int x) { push(l, x); return x; } void two_of(struct list *l, const int *x OPT) { push(l, x ? *x : 1); } void with_view(struct list *l, struct vw v) { push(l, v.p ? *v.p : 1); }
+int *mk(struct list *l) OWNED OPT { push(l, 1); return 0; } int eat(const int *a OPT, int *b OWNED OPT) { free(b); return a ? *a : 0; } int look3(const int *p OPT, int k) { return p ? *p : k; } _Noreturn struct list *die1(void) { abort(); } _Noreturn struct list die2(void) { for (;;) ; }
+void wait1(struct gd *s) { lock(&s->m); __wait_on__(&s->c); unlock(&s->m); } void wait2(struct gd *s) { lock(&s->m); __wait_until__(&s->c, &s->m); unlock(&s->m); } void wait3(struct gd *s) { lock(&s->m); __wait_on__(&s->c, &s->m, 1); } void wait4(struct gd *s) { lock(&s->m); int *p = s->l.v; wait_on(&s->c, &s->m); if (p) *p = 1; unlock(&s->m); }
+void lane1(void) { struct mix t = {0}; two_of(&t.a, t.b.p); } void lane2(void) { struct mix t = {0}; two_of(&t.v[0], t.a.v); } void lane3(void) { struct mix t = {0}; two_of(&t.a, &t.v[t.k++].v[0]); } void lane4(void) { struct mix t = {0}; two_of(&t.a, &t.v[t.k = 1].v[0]); }
+void lane5(struct mix *t) { two_of(&t->a, t->v[0].v); } void lane6(struct mix *t, struct mix *u) { two_of(&t->a, u->v[0].v); } void lane7(struct mix *t) { struct mix *u = t; two_of(&t->a, u->v[0].v); } void lane8(struct mix *t) { two_of(&t->v[0], t->v[1].v); } void lane9(void) { struct mix t = {0}; two_of(&t.a, at(&t.v[1], psh(&t.a, 1))); }
+void by_value1(struct list *l) { with_view(l, (struct vw){l->v}); } void by_value2(struct list *l) { struct vw v = {l->v}; with_view(l, v); } void by_value3(struct list *l, struct vw v) { with_view(l, v); }
+void both1(struct list *l) { eat(l->v, mk(l)); } void both2(struct list *l, struct list *k) { eat(k->v, mk(l)); } void both3(struct list *l) { eat(at(l, 0), mk(l)); }
+void taken1(struct list *l) { look3(TAKE(l->v), psh(l, 2)); } void taken2(struct node *n) { look3(&TAKE(n->next)->x, 1); } void taken3(struct list *l, struct list *k) { look3(TAKE(k->v), psh(l, 2)); }
+void again1(int k) { int g = 1; int *p = &g; for (int i = 0; i < 9; i += *p) { int x = 1; p = &x; if (k) continue; p = &g; } } void again2(int k) { int g = 1; int *p = &g; do { int x = 1; p = &x; if (k) continue; p = &g; } while (*p > k); } void again3(int k) { int g = 1; int *p = &g; while (*p) { int x = 1; if (k) { p = &x; break; } } *p = 1; }
+struct list *ever1(void) OWNED { while (1) ; } struct list *ever2(void) OWNED { for (;;) ; } struct list *ever3(int k) OWNED { while (k) ; } struct list *ever4(void) OWNED { while (0) ; } struct list *ever5(void) OWNED { do { } while (1); } struct list ever6(int k) { while (1) if (k) break; }
+int *arena1(struct list *a, struct list *b) FROM(a) { int *p = at(b, 0); return p; } int *arena2(struct list *a, struct list *b) FROM(a) { int *p; p = at(a, 0); p = at(b, 1); return p; } int *arena3(struct list *a, struct list *b) FROM(a) { int *p = at(a, 0); return p; } int *arena4(struct list *a, struct list *b) FROM(a) { a = b; int *p = at(a, 0); return p; } int *arena5(struct list *a) FROM(a) { int x = 1; int *p = &x; return p; } int *arena6(struct list *a, int *q) FROM(a) { return q; }
+void counted1(struct node *t COUNT(n), int n) { free(t->next); } void counted2(struct node *t) { free(t->next); } void counted3(struct node *t) { free(t->next); t->next = 0; } void counted4(struct node *t COUNT(1)) { struct node x = *t; free(x.next); } void counted5(struct node *t COUNT(2)) { free(t[1].next); }
+void init1(int *p OWNED) { struct own2 x = {p, p}; free(x.a); } void init2(int *p OWNED) { const int *q = p; struct own2 x = {p, q}; if (x.b) one(*x.b); free(x.a); } void init3(int *p OWNED, int *r OWNED) { const int *q = r; free(r); struct own2 x = {p, q}; free(x.a); } void init4(int *p OWNED) { struct own2 x = {p, &p[1]}, y = x; free(y.a); one(*x.b); } void init5(struct list *l) { struct own2 x = {mk(l), l->v}; free(x.a); } void init6(struct node *n OWNED) { struct own2 x = {0, &n->x}; free(n); one(*x.b); }
+void fixed1(void) { const struct wrap w = {0}; struct str x = w.s; free(x.s); } void fixed2(const struct wrap *w OWNED) { struct str x = w->s; free(x.s); } void fixed3(const struct wrap *w) { struct str x = w->s; free(x.s); } void fixed4(struct wrap *w OWNED) { struct str x = w->s; free(x.s); free(w); } void fixed5(struct wrap *w) { struct str x = w->s; free(x.s); } void fixed6(struct wrap *const w OWNED) { struct str x = w->s; free(x.s); free(w); }
+void keep1(struct list *l) { struct vw *h OWNED = malloc(sizeof *h); if (!h) return; h->p = l->v; push(l, 1); if (h->p) *h->p = 1; free(h); } void keep2(struct list *l) { spare = l->v; } void keep3(void) { int *p = spare; psh(0, 1); free(TAKE(spare)); if (p) *p = 1; } void keep4(struct vw *a, struct vw *b) { a->p = b->p; } void keep5(struct vw *a, int *b INTO(a)) { a->p = b; }
+struct mix2 { struct list a; struct own2 o; }; struct hv { struct own2 *o OWNED OPT; const int *t OPT; }; struct sw { struct vw *w STAYS; }; struct ln { int x; struct ln *next OPT; };
+void lane10(void) { struct mix2 t = {0}; two_of(&t.a, t.o.a); } _Noreturn struct list die3(int k) { if (k) abort(); } int star1(const int *const *pv) { return look3(*pv, 1); }
+void init7(struct own2 *p OWNED) { struct hv x = {p, p->b}; free(x.o); } void init8(struct own2 *p OWNED) { struct hv x = {(struct own2 *)p, p->b}; free(x.o); } void init9(struct hv y) { struct hv x = {y.o, y.o->b}; free(x.o); } void init10(struct hv y) { struct hv x = {y.o, 0}; free(x.o); } void init11(struct own2 *y) { struct own2 x = {y->a, y->a}; y->a = 0; free(x.a); } void init12(struct own2 *y) { struct own2 x = {y->a, y->b}; y->a = 0; free(x.a); }
+void init13(void) { int k = 1; struct own2 *o OWNED = malloc(sizeof *o); if (!o) return; o->b = &k; struct hv y = {o, 0}, x = {y.o, 0}; if (x.o && x.o->b) one(*x.o->b); free(x.o); } void stay1(struct sw *s, struct vw *v) { int *p = s->w->p; v->p = p; } void stay2(struct sw *s, int *q) { s->w->p = q; } int *stay3(struct sw *s) FROM(s) { return s->w->p; }
+void cross(struct ln *a INTO(b), struct ln *b INTO(a)) { a->next = b; b->next = a; } void cross1(void) { struct ln x = {0}, y = {0}; cross(&x, &y); } void cross2(struct ln *x, struct ln *y) { cross(x, y); }
+int main(void) { return 0; }
+'''
 WORDS = '( ) [ ] { } , ; : . ... -> ? = += - * & && || == < << ! ~ ++ -- 0 1 010 0x1Fu 1.5e+3 \'a\' "s" "\\"" L"x" if else while for do switch case default break continue goto return sizeof struct union enum const static extern typedef int char void unsigned _Atomic _Noreturn volatile restrict x p s v list f __count__ __owned__ __opt__ __from__ __text__ __guarded__ __sum__ __fact__ __attribute__ __asm__ _Static_assert stdin || && | ^ & == != < > <= >= << >> + - * / % += -= <<= >>= -- ! ~ do int struct } ; ; ; { { ( ) 7 \\ @ $ é'.split()
 SMALL = '# 1 "/usr/include/x.h" 1 3\ntypedef unsigned long long size_t; typedef long long ptrdiff_t; typedef struct file_ { int x; } FILE; extern _Noreturn void exit(int); extern void *malloc(size_t n);\ntypedef _Atomic size_t atomic_size_t; __extension__ typedef long long wide; static inline int sys(int x) { return x; }\n# 1 "t.c" 2\n'
 def mutate(text, rnd):
@@ -228,6 +279,7 @@ def sources():
                     x = x[0] if isinstance(x, tuple) else x
                     if isinstance(x, str) and 'main' in x: g[f'{m.__name__}_{n}_{len(g)}'] = B.A.HEAD + x
     for q in [*(H / 'programs').glob('*.c'), *(H.parent / 'src').glob('*.c')]: g[q.stem + '_c'] = q
+    g['who'] = B.A.HEAD + WHO
     for i, x in enumerate(SAMPLES): g[f'sample{i}'] = x.encode()
     return g
 BITS = ['#', '# ', '%:', '??=', 'line', 'line 5', ' 7 "x.h"', 'include_next', 'include_next <a.h>', 'pragma', ' GCC', ' system_header', 'pragma GCC system_header', '\n', '\n', '\n', '\r\n', '\r', ' ', '\t', '\\', '\\\n', '\\ \n', '/*', '*/', '//', '"', "'", '\\"', 'liner', 'define line', 'x', '"/*"', '/* # */', '/', '*', 'é']
@@ -254,7 +306,7 @@ KEY = [str(S.PLAIN).encode() + b''.join(q.read_bytes() for z in w for q in sorte
 if __name__ == '__main__':
     sec = float(sys.argv[1]) if len(sys.argv) > 1 else 40; seed = int(sys.argv[2]) if len(sys.argv) > 2 else 1; t0 = time.time()
     with tempfile.TemporaryDirectory() as d, ProcessPoolExecutor(14) as ex:
-        with ThreadPoolExecutor(12) as th: b = th.submit(build, d); ps = [p for p in th.map(prepare, [(n, s, d) for n, s in sources().items()]) if p]; t1 = time.time() - t0; exe = b.result(); print(f'ready to compare after {t1:.0f} s, built after {time.time() - t0:.0f} s')
+        with ThreadPoolExecutor(12) as th: b = th.submit(build, d); ps = [p for p in th.map(prepare, [(n, s, d) for n, s in sources().items()]) if p]; t1 = time.time() - t0; skipped = len(sources()) - len(ps); exe = b.result(); print(f'ready to compare after {t1:.0f} s, built after {time.time() - t0:.0f} s' + (f'; {skipped} programs that GCC cannot read are left out' if skipped else ''))
         ps = hidden(d, random.Random(seed)) + ps
         bad = [x for r in ex.map(many, [(exe, ps[i:i + 10]) for i in range(0, len(ps), 10)]) for x in r]
         print(f'{len(ps) - len(bad)} of {len(ps)} programs read the same, {time.time() - t0:.0f} s')

@@ -39,8 +39,11 @@ def one(q,d,c,rnd):
     r=subprocess.run(['gcc',rnd.choice(('-O0','-O1','-O2')),'-c','-w','-std=gnu17','-fsanitize=thread','-fno-tree-vectorize',*crust.SAFE,*K.NB,*K.INC,str(t),'-o',str(d/'g.o')],capture_output=True,text=True)
     if not r.returncode: r=subprocess.run(['gcc',str(d/'g.o'),*OBJ,*W,'-o',str(d/'g.exe')],capture_output=True,text=True)
     if r.returncode: return 'GCC '+' '.join(l for l in r.stderr.splitlines() if 'error' in l or 'undefined' in l)[:170]
-    try: r=subprocess.run([str(d/'g.exe')],capture_output=True,timeout=4,cwd=d,stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired: return 'slow'
+    for k in range(20):                                       # Windows may still be looking at a new file
+        try: r=subprocess.run([str(d/'g.exe')],capture_output=True,timeout=4,cwd=d,stdin=subprocess.DEVNULL); break
+        except PermissionError: time.sleep(.2)
+        except subprocess.TimeoutExpired: return 'slow'
+    else: raise SystemExit('Windows does not let g.exe run')
     e=r.stderr.decode('latin1'); code=r.returncode&0xffffffff
     if 'RACE' in e or 'HOLE' in e or code in (0xC0000005,0xC0000374,0xFFFFFFF5,0xFFFFFFF9,77,78,79): return f'HOLE {code:#x} {e[-90:]}'
     return 'stopped' if 'stopped:' in e else 'ok'

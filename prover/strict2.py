@@ -787,6 +787,7 @@ class Unit:
             if x[0] == 'decl' and any(self.real(t).kind == 'struct' and self.holds(t, 'ptr') for _, t, _ in x[2]): return False
             if x[0] == 'call':
                 f = self.strip(x[1])[1]
+                if not isinstance(f, str): return False
                 if RUN and (f in library() or f in FORMAT) and f not in self.fns and self.quiet(library().get(f) or T('fn', params=[])): continue
                 if not isinstance(f, str) or f == '__take__': return False
                 if f in ('memset', 'memcpy', 'memmove', 'memcmp', '__builtin_ctz', 'strlen', 'strcmp', 'puts', 'putchar', 'getchar', 'printf', 'exit', 'abort'): continue
@@ -1586,12 +1587,14 @@ class Unit:
     def whole(self, name, t):
         self.copy[name] = 1; c = T(t.kind, t.to, t.text, True); self.scope[-1][name + '__v'] = c
         return f' __attribute__((unused)) {self.show(c, name + "__v")} = ({name})[{self.ck("0", name + "__n", key=("whole", name))}]; ' + self.says(self.orig[name], ('id', name + '__v'))
+    def main_args(self, f):
+        if RUN and f['name'] == 'main' and len(f['t'].params) == 2 and self.real(f['t'].params[1][1]).kind == 'ptr' and f['t'].params[0][0] not in self.set_ids: f['t'].params[1][1].notes = {'count': ('id', f['t'].params[0][0])}
     def function(self, name):
         self.begin(name)
         f = self.fn = self.fns[name]; self.i = f['brace']; self.scope = [{}]; self.where = (f['file'], f['tok'].line)
         try: body = self.ast(name)
         except Refuse as e: raise Refuse('@' + str(e))
-        if RUN and name == 'main' and len(f['t'].params) == 2 and self.real(f['t'].params[1][1]).kind == 'ptr' and f['t'].params[0][0] not in self.set_ids: f['t'].params[1][1].notes = {'count': ('id', f['t'].params[0][0])}
+        self.main_args(f)
         head, first, later = self.text[f['start']:self.t[f['brace']].at], [], []
         for n, t in f['t'].params:
             r = self.real(t)
@@ -1640,19 +1643,19 @@ class Owners:
         s.lend = {n for n, t in s.f['t'].params if s.u.real(t).kind == 'ptr' and 'owned' not in t.notes and not s.u.real(t).to.const and n not in s.u.set_ids and 'count' not in t.notes}
         s.firm = {n for n, t in s.f['t'].params if s.u.real(t).kind == 'ptr' and 'owned' not in t.notes and n not in s.u.set_ids}
         s.into = {n: s.names(t.notes['into']) for n, t in s.f['t'].params if 'into' in t.notes}; s.static = set()
-        z = s.stmt(body, ({}, {n: frozenset(['^' + n]) for n, t in s.f['t'].params if s.u.real(t).kind == 'ptr' and ('owned' not in t.notes or RUN and s.u.holds(s.u.real(t).to, 'lent')) or s.u.real(t).kind == 'struct' and s.u.holds(t, 'lent')}))
+        z = s.stmt(body, ({}, {n: frozenset(['~' + n] if RUN and ('owned' in t.notes or s.u.real(t).kind == 'struct') else ['^' + n, '~' + n] if RUN else ['^' + n]) for n, t in s.f['t'].params if s.u.real(t).kind == 'ptr' and ('owned' not in t.notes or RUN and s.u.holds(s.u.real(t).to, 'lent')) or s.u.real(t).kind == 'struct' and s.u.holds(t, 'lent')}))
         if z:
             s.back(z)
             if RUN and s.u.real(s.f['t'].to).kind != 'void' and s.f['name'] != 'main' and not s.f['stops'] and s.u.holds(s.f['t'].to, 'raw'): s.no('the function can end without return')
     def names(s, e): return {y[1] for y in s.u.walk(('expr', 0, e)) if y[0] == 'id'}
     def copy(s, st): return dict(st[0]), dict(st[1])
-    def base(s, r): return r.lstrip('^')
+    def base(s, r): return r.lstrip('^~')
     def lent(s, v): return v in s.lend
     def whole(s, e, st):
         """Nothing may be missing from what is handed on."""
         p = s.place(s.u.strip(e)[2] if s.u.strip(e)[:2] == ('un', '&') else e)
         for q in st[0]:
-            for b in ([p] if p else [s.base(x) for x in s.roots(e, st)]):
+            for b in ([p] if p else [s.base(x) for x in sorted(s.roots(e, st))]):
                 if q.startswith(b + '->') or q.startswith(b + '.'): s.no(f'{b} is handed on, but {st[0][q]}')
     def back(s, st):
         for q in st[0]:
@@ -1709,7 +1712,7 @@ class Owners:
         u = s.u
         if not (RUN and u.threaded): return None
         if e[0] == 'id': t, b = s.glob(e[1]) and not any(e[1] in z for z in u.scope) and u.globals.get(e[1]), ''
-        elif e[0] == 'mem': t, b = u.members(u.typ(e[1]))[e[2]], None
+        elif e[0] == 'mem': t, b = u.members(u.typ(e[1])).get(e[2]) or u.no(f'no member {e[2]}'), None
         else: return None
         g = t and next((q.notes['guarded'] for q in TH.over(u, t) if 'guarded' in q.notes), None)
         if not g: return None
@@ -1727,7 +1730,7 @@ class Owners:
         if k == 'call' and 'from' in s.u.callee(e).notes:
             f = s.u.callee(e); q = frozenset(['@']) if RUN and s.touches(e) else frozenset(); m = {n: x for (n, _), x in zip(f.params, e[2])}
             if s.u.strip(f.notes['from'])[0] == 'mem' and s.apart(s.u.strip(s.u.subst(f.notes['from'], m))): return s.roots(s.u.strip(s.u.subst(f.notes['from'], m)), st)
-            for n in s.names(f.notes['from']):
+            for n in sorted(s.names(f.notes['from'])):
                 if n in m: q |= (s.held(m[n], st) if s.u.real(dict(f.params)[n]).kind == 'struct' else s.roots(m[n], st)) - {'0'}
             return q
         if k == 'call' and s.u.known(e, '__take__'): return s.held(e[2][0], st)
@@ -1742,6 +1745,10 @@ class Owners:
         if RUN and k == 'mem' and s.u.real(s.u.typ(e)).kind == 'ptr' and 'owned' not in s.u.typ(e).notes: return s.held(e, st)
         if RUN and k in ('mem', 'cast', 'un', 'post'): return s.roots(e[1] if k == 'mem' else e[2], st)
         return frozenset().union(*[s.roots(q, st) for q in s.u.kids(e) if s.u.kids(e)] or [frozenset()]) if k != 'bin' else s.roots(e[2], st)
+    # '^p' stands for the memory that the parameter p points into, '~p' for all that the pointers in there lead to
+    def led(s, q, st):
+        """What the pointers in this memory lead to. Never back into it: nothing may point into itself."""
+        return frozenset().union(*[st[1].get(x, frozenset()) if x in s.types else ['~' + x[1:]] if x[0] == '^' and '->' not in x and '.' not in x else [x] for x in q] or [()]) - {'0'}
     def held(s, e, st):
         """What the pointers inside the value e need. Not the place it is read from, unless they can point into that."""
         e = s.u.strip(e)
@@ -1749,7 +1756,11 @@ class Owners:
         if e[0] == 'if': return s.held(e[2], st) | s.held(e[3], st)
         if e[0] in ('call', 'comma', 'set'): return s.roots(e, st) if e[0] == 'call' else s.held(e[2] if e[0] == 'comma' else e[3], st)
         if e[0] in ('lit', 'init'): return frozenset()
-        q = s.roots(e if e[0] == 'id' or e[0] == 'at' else e[1], st); b = e
+        if RUN:
+            if e[0] in ('cast', 'post', 'bin') or e[0] == 'un' and e[1] not in '*&': return s.held(e[2], st)
+            if e[:2] == ('un', '&') or e[0] == 'id' and s.u.real(s.u.typ(e)).kind == 'ptr' or e[0] not in ('id', 'mem', 'at', 'un') or s.apart(e): return s.roots(e, st)
+            return s.led(s.roots(e[1] if e[0] in ('mem', 'at') else e[2] if e[0] == 'un' else e, st), st)
+        q = s.roots(e[1] if e[0] == 'mem' else e[2] if e[0] in ('un', 'cast', 'post', 'bin') else e, st); b = e
         while b[0] in ('mem', 'at', 'un', 'par', 'cast'): b = s.u.strip(b[1] if b[0] in ('mem', 'at', 'par') else b[2])
         return q - {b[1]} if b[0] == 'id' and s.var(b[1]) and not s.owner(b[1]) else q
     def inside(s, e, st):
@@ -1763,12 +1774,13 @@ class Owners:
                 if s.gate(z): return frozenset()
                 z = s.u.strip(z[1])
             if s.gate(z): return frozenset()
+        if RUN and e[0] in ('mem', 'at') and not s.gate(e): return s.led(s.roots(e, st), st)
         return s.roots(e, st) - {e[1] if e[0] == 'id' else '', '0'}
     def spot(s, e, st):
         """The things that are changed by writing to the place e."""
         e = s.u.strip(e); k = e[0]
         if s.gate(e): return s.gate(e)
-        if k == 'id': return s.shared(e[1]) if s.glob(e[1]) else frozenset([e[1]]) if s.var(e[1]) else st[1].get(e[1], frozenset())
+        if k == 'id': return s.shared(e[1]) if s.glob(e[1]) else frozenset([e[1]]) if s.var(e[1]) else frozenset(['^' + e[1]]) if RUN and e[1] in s.firm else st[1].get(e[1], frozenset())
         if k in ('mem', 'at'):
             t = s.u.typ(e[1])
             if s.u.real(t).kind == 'ptr' and s.u.strip(e[1])[0] == 'mem' and 'owned' not in t.notes: return s.held(e[1], st)
@@ -1782,12 +1794,17 @@ class Owners:
         if not spots: s.no('something borrowed is stored where nobody can follow it')
         if '@' in spots: s.no('something borrowed is stored in a global')
         if any(x[0] == '!' for x in spots): s.no('something borrowed is stored in what is GUARDED')
-        for x in spots:
+        for x in sorted(spots):
+            if RUN and x[0] == '~': s.no(f'something borrowed is stored in what a pointer in {x[1:]} leads to: nobody else can know that')
+            if RUN and x in more: s.itself(x)
             if x[0] == '^':
-                for y in more:
-                    if y != x and not (y[0] == '^' and x[1:].split('->')[0].split('.')[0] in s.into.get(y[1:], ())): s.no(f'{y.lstrip("^")} is stored in {x[1:]}: that needs INTO({x[1:]}) at {y[1:]}' if y[0] == '^' else f'a pointer to what is GUARDED is stored in {x[1:]}, where it stays after the mutex is unlocked' if y[0] == '!' else f'what a global owns is stored in {x[1:]}' if y == '@' else f'{y} is stored in {x[1:]}, which lives longer')
-        for v in {*st[1], *(x for x in spots if x[0] != '^')}:
-            if v in spots or st[1].get(v, frozenset()) & spots: st[1][v] = st[1].get(v, frozenset()) | (more - {v})
+                for y in sorted(more):
+                    if y != x and not (RUN and y == '~' + x[1:]) and not (y[0] in '^~' and x[1:].split('->')[0].split('.')[0] in s.into.get(y[1:], ())): s.no(f'{y[1:]} is stored in {x[1:]}: that needs INTO({x[1:]}) at {y[1:]}' if y[0] in '^~' else f'a pointer to what is GUARDED is stored in {x[1:]}, where it stays after the mutex is unlocked' if y[0] == '!' else f'what a global owns is stored in {x[1:]}' if y == '@' else f'{y} is stored in {x[1:]}, which lives longer')
+        for v in [*st[1], *sorted(x for x in spots if x[0] != '^' and x not in st[1])]:
+            if v in spots or st[1].get(v, frozenset()) & spots:
+                if RUN and v in more: s.itself(v)
+                st[1][v] = st[1].get(v, frozenset()) | (more - {v})
+    def itself(s, x): s.no(f'{x.lstrip("^~")} would point into itself, and nobody could follow that when it is moved, copied or freed: keep an index in place of the pointer')
     def apart(s, e):
         """Memory of its own, that the struct only points to: a member with STAYS or FROM."""
         return e[0] == 'mem' and s.u.real(s.u.typ(e)).kind == 'ptr' and bool({'stays', 'from'} & set(s.u.typ(e).notes)) and s.place(e)
@@ -1832,7 +1849,7 @@ class Owners:
         for v, r in st[1].items():
             if (root in r or '^' + root in r) and not (v == s.base(root) and (v in s.firm or v in s.own)) and v != keep and not (kinds is not None and s.elsewhere(v, kinds)): st[0][v] = why; gone.add(v)
         if RUN and s.u.threaded:                                # and what is GUARDED in there
-            for q in {q for r in st[1].values() for q in r if q[0] == '!' and q != root and q not in done and re.split(r'->|\.', q[1:])[0] in gone}: s.kill(st, q, why, (*done, root))
+            for q in sorted({q for r in st[1].values() for q in r if q[0] == '!' and q != root and q not in done and re.split(r'->|\.', q[1:])[0] in gone}): s.kill(st, q, why, (*done, root))
     def kinds(s, t):
         """The structs in all memory that can be reached from t, or None if that is not known."""
         u = s.u; seen = set(); todo = [t]
@@ -1862,7 +1879,7 @@ class Owners:
         if RUN and k == 'at' and s.place(e) is None and s.place(e[1]):
             for q in st[0]:
                 if q.startswith(s.place(e[1]) + '->'): s.no(f'an element is used, but {st[0][q]}')
-        if RUN and k in ('post', 'un') and e[1] in ('++', '--') and s.u.isptr(e[2]) and s.u.strip(e[2])[1] in s.own: s.no(f'{s.u.strip(e[2])[1]} owns, so it cannot be moved along')
+        if RUN and k in ('post', 'un') and e[1] in ('++', '--') and s.u.isptr(e[2]) and s.u.strip(e[2])[0] == 'id' and s.u.strip(e[2])[1] in s.own: s.no(f'{s.u.strip(e[2])[1]} owns, so it cannot be moved along')
         if k == 'call': return s.call(e, st)
         if k == 'set': return s.set(e, st)
         if RUN and k == 'lit' and s.u.holds(e[1], 'raw'): s.value(e, st); return
@@ -1878,7 +1895,7 @@ class Owners:
         seen, v, log = [], list(v), []; was = dict(st[1])
         for x in v:
             old = set(st[0]); n = len(s.ends); do(x, st); log.append((x, s.ends[n:]))
-            for q in set(st[0]) - old:
+            for q in sorted(set(st[0]) - old):
                 if q in seen and not ordered: s.no(f'{q} is used, and in the same expression {st[0][q]}')
             seen += [y for y in s.looks(x) if y]
         if not ordered: s.clash(log, was)
@@ -1946,12 +1963,14 @@ class Owners:
                     if z[0] == 'id': moved.add(z[1])
                 else: n = len(s.ends); s.use(y, st); s.whole(y, st); need |= s.roots(y, st); log.append((y, s.ends[n:]))
             log += s.each([y for y in s.scalars(v) if not any(y is z for z in inner)], st, s.use)
-            for y in inner: n = len(s.ends); need |= s.value(y, st); log.append((y, s.ends[n:] if s.busy(y) else []))
+            m1 = []
+            for y in inner: n = len(s.ends); need |= s.value(y, st); m1 += [] if s.busy(y) else s.ends[n:]; log.append((y, s.ends[n:] if s.busy(y) else []))
             for _, q, _, y in ls:
                 if s.u.real(q).kind == 'ptr' and 'owned' in q.notes and not s.u.null(y):
-                    r = s.inside(y, st); n = len(s.ends); w = s.source(y, st, True); log.append((y, s.ends[n:] if s.busy(y) else []))
+                    r = s.inside(y, st); n = len(s.ends); w = s.source(y, st, True); m1 += [] if s.busy(y) else s.ends[n:]; log.append((y, s.ends[n:] if s.busy(y) else []))
                     if w == 'borrowed': s.no('this member owns, and the pointer is only borrowed')
                     if s.u.holds(q, 'lent'): need |= r
+            if RUN and any(x[0] in need or '^' + x[0] in need for x in m1): s.no('a struct that would point into itself, and nobody could follow that when it is moved, copied or freed: keep an index in place of the pointer')
             for y in ls:
                 if s.u.real(y[1]).kind == 'ptr' and 'owned' not in y[1].notes and not s.u.null(y[3]):
                     for z in s.looks(y[3]):
@@ -1986,13 +2005,14 @@ class Owners:
                         if q.startswith(v + '->') or q.startswith(v + '.'): s.no(f'{st[0][q]} and not put back before {name.strip("_")}(): use TAKE, or put something back')
                     s.kill(st, '!' + p, f'what it points into is GUARDED by {s.text(p)}, which was unlocked' + ('' if name == '__unlock__' else ' while it slept'))
                 return
+            if len(e[2]) != 3: s.no('wrong number of arguments')
             w, j, n = e[2]; s.use(n, st); return s.call(('call', w, [('un', '&', ('at', j, n))]), st)
         was = dict(st[1]); log = []
         if s.u.direct(e) is None: s.use(e[1], st); log.append((e[1], []))
         if s.u.known(e, '__take__'):
             x = s.u.strip(e[2][0]); s.use(x, st); s.whole(x, st)
             if not s.spot(x, st): s.no('TAKE from something that is not followed')
-            for q in s.spot(x, st): s.kill(st, q, 'what it points into was taken out', kinds=s.kinds(s.u.typ(x)))
+            for q in sorted(s.spot(x, st)): s.kill(st, q, 'what it points into was taken out', kinds=s.kinds(s.u.typ(x)))
             return
         if any('ends' in t.notes for _, t in f.params): s.no('the arena ends here, which this version does not follow')
         def arg(a, st):
@@ -2016,10 +2036,10 @@ class Owners:
         for (n, t), a in zip(f.params, e[2]):
             if 'owned' in t.notes: k = len(s.ends); s.consume(a, st, 'freed' if 'free' in name else f'given to {name}()', name != 'free'); log.append((a, s.ends[k:] if s.busy(a) else []))
             elif RUN and s.u.real(t).kind == 'struct' and s.u.muts(t):
-                for r in vals.get(id(a), ()): s.kill(st, r, f'{name}() may have freed what it points into')
+                for r in sorted(vals.get(id(a), ())): s.kill(st, r, f'{name}() may have freed what it points into')
             elif s.u.real(t).kind == 'ptr' and (s.u.muts(s.u.real(t).to) if RUN else not s.u.real(t).to.const and s.u.holds(s.u.real(t).to, 'owned')):
                 x = s.u.strip(a); keep = x[1] if RUN and x[0] == 'id' and not s.glob(x[1]) and x[1] not in s.own else None      # it frees what *l owns, and not *l
-                for r in s.reach(a, st): s.kill(st, r, f'{name}() may have freed what it points into', (), keep, s.kinds(s.u.real(t).to))
+                for r in sorted(s.reach(a, st)): s.kill(st, r, f'{name}() may have freed what it points into', (), keep, s.kinds(s.u.real(t).to))
         s.clash(log, was)
         if RUN and s.touches(e):                                # it can reach the globals: it must not get what they own by another way too
             for (n, t), a, q in zip(f.params, e[2], rs):
@@ -2032,7 +2052,7 @@ class Owners:
         if RUN:
             for i, (n, t) in enumerate(f.params):
                 if 'into' not in t.notes: continue
-                for m in s.names(t.notes['into']):
+                for m in sorted(s.names(t.notes['into'])):
                     j = [q for q, _ in f.params].index(m) if m in dict(f.params) else s.no(f'INTO({m}), but there is no {m}')
                     s.grow(st, s.spot(('at', e[2][j], ('num', '0')), st), rs[i])
     def source(s, e, st, whole=False):
@@ -2090,9 +2110,11 @@ class Owners:
                 for y in z: s.use(y, st)
             to = s.spot(a, st)
             if not to and s.u.holds(t, 'ptr'): s.no('changes a global with pointers')
-            for q in to: s.kill(st, q, f'{s.text(p) if p else "an element"} was overwritten')
+            for q in sorted(to): s.kill(st, q, f'{s.text(p) if p else "an element"} was overwritten')
             for q in [q for q in st[0] if p and (q == p or q.startswith(p + '->') or q.startswith(p + '.') or p.endswith('->') and q.startswith(p))]: del st[0][q]
-            if p and root == p and not s.glob(root): st[1][p] = need - {p}
+            if p and root == p and not s.glob(root):
+                if RUN and p in need: s.itself(p)
+                st[1][p] = need - {p}
             else: s.grow(st, to, need)
             return
         if t.kind == 'ptr': return s.to_local(a[1], b, st)
@@ -2191,7 +2213,7 @@ class Owners:
             out = s.join(a, *s.brk); s.brk, s.cont = old; return out
         if k in ('while', 'for'):
             s.u.scope.append({}); c, body = (x[2], x[3]) if k == 'while' else (x[3], x[5]); at, n = s.marks()
-            if k == 'for': st = s.stmt(x[2], st)
+            if k == 'for': st = s.stmt(x[2], st) or ({}, {})
             old = s.brk, s.cont; start = st
             for _ in range(200):
                 s.brk, s.cont = [], []; b = s.copy(st)
@@ -2220,17 +2242,17 @@ class Owners:
         if k == 'return':
             if x[2]:
                 if RUN and s.u.real(s.f['t'].to).kind == 'struct' and s.u.holds(s.f['t'].to, 'raw'):
-                    q = s.value(x[2], st); w = {'^' + y for y in s.names(s.f['t'].notes['from'])} | ({'@'} if s.zero(s.f['t'].notes['from']) else set()) if 'from' in s.f['t'].notes else set()
-                    if q - w: s.no('returns what a global owns: say so with FROM(0)' if min(q - w) == '@' else f'returns something that needs {min(q - w).lstrip("^")}: say so with FROM' if min(q - w)[0] == '^' else 'returns a pointer to what is GUARDED' if min(q - w)[0] == '!' else f'returns something that points into {min(q - w)}, which ends here')
+                    q = s.value(x[2], st); w = {c + y for y in s.names(s.f['t'].notes['from']) for c in '^~'} | ({'@'} if s.zero(s.f['t'].notes['from']) else set()) if 'from' in s.f['t'].notes else set()
+                    if q - w: s.no('returns what a global owns: say so with FROM(0)' if min(q - w) == '@' else f'returns something that needs {s.base(min(q - w))}: say so with FROM' if min(q - w)[0] in '^~' else 'returns a pointer to what is GUARDED' if min(q - w)[0] == '!' else f'returns something that points into {min(q - w)}, which ends here')
                 elif s.u.real(s.f['t'].to).kind == 'ptr' and 'from' in s.f['t'].notes:
                     s.use(x[2], st); w = s.u.strip(s.f['t'].notes['from'])
                     try: s.same_arena(x[2])
                     except Refuse:
-                        if not RUN or w[0] == 'mem' or s.roots(x[2], st) - {'^' + y for y in s.names(w)} - {'0'} - ({'@'} if s.zero(w) else set()): raise
+                        if not RUN or w[0] == 'mem' or s.roots(x[2], st) - {c + y for y in s.names(w) for c in '^~'} - {'0'} - ({'@'} if s.zero(w) else set()): raise
                         s.whole(x[2], st); s.u.borrows.add(s.f['name'])
                 elif s.u.real(s.f['t'].to).kind == 'ptr':
                     if RUN and s.u.holds(s.u.real(s.f['t'].to), 'lent') and not s.u.null(x[2]):      # of what came in owned the caller knows it
-                        q = s.inside(x[2], st) - {'^' + n for n, t in s.f['t'].params if 'owned' in t.notes or s.u.real(t).kind == 'struct' and s.u.holds(t, 'owned')}
+                        q = s.inside(x[2], st) - {'~' + n for n, t in s.f['t'].params if 'owned' in t.notes or s.u.real(t).kind == 'struct' and s.u.holds(t, 'owned')}
                         if q: s.no('returns memory that holds something borrowed')
                     s.consume(x[2], st, 'returned')
                 else: s.use(x[2], st)

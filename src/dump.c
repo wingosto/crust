@@ -2,6 +2,7 @@
 #include "read.h"
 #include "parse.h"
 #include "types.h"
+#include "owners.h"
 static void show_node(const struct reader *r, int e); static void show_type(const struct reader *r, int t);
 static void show_word(const struct reader *r, int id) { fputs(say(r, id), stdout); }
 static void show_list(const struct reader *r, struct node n) { putchar('['); for (int i = 0; i < n.n; i++) { if (i) putchar(' '); show_node(r, r->kids.v[n.at + i]); } putchar(']'); }
@@ -174,20 +175,42 @@ static void show_types_of(struct reader *r, int after)      /* only functions af
     }
     printf("used"); struct map m = TAKE(r->used); show_sorted(r, m);
 }
+/* ---- who owns what: the state after every statement */
+static void show_owners(struct reader *r, int after)
+{
+    if (r->bad) { printf("REFUSED "); show_word(r, r->why); putchar('\n'); return; }
+    touching(r);
+    struct map m = map_copy(&r->o.touch);
+    printf("touch"); show_sorted(r, m);
+    for (size_t i = 0; i < r->fns.n; i++) {
+        struct fn f = r->fns.v[i];
+        if (!f.body || r->t.v[f.brace].sys || r->t.v[f.tok].line <= after) continue;
+        r->bad = 0; r->dead = 0; r->deep = 0; r->tmp.n = 0; r->i = f.brace;
+        printf("owners "); show_word(r, f.name); putchar('\n');
+        int s = ast(r, (int)i);
+        if (failed(r, f.brace)) continue;
+        r->fns.v[i].body = s; r->i = f.brace; r->o.trace = 1;
+        begin_fn(r, (int)i); owners(r, (int)i);
+        if (!failed(r, f.brace)) printf("fine\n");
+    }
+    m = map_copy(&r->o.loose); printf("loose"); show_sorted(r, m);
+    m = map_copy(&r->o.borrows); printf("borrows"); show_sorted(r, m);
+}
 int main(int argc, char **argv)
 {
     int types = 0, after = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-t")) { types = 1; continue; }
+        if (!strcmp(argv[i], "-o")) { types = 2; continue; }
         if (!strcmp(argv[i], "-after") && i + 1 < argc) { after = atoi(argv[i + 1]); i++; continue; }
         struct reader r = {0}; struct text x = {0};
         if (!read_file(&x, argv[i])) { printf("cannot read %s\n", argv[i]); free(x.v); return 1; }
         begin(&r);
         put_n(&r.text, x.v, x.n);
         split(&r, &x); promises(&r); top(&r);
-        if (types) show_types_of(&r, after); else show(&r, after);
+        if (types == 2) show_owners(&r, after); else if (types) show_types_of(&r, after); else show(&r, after);
         printf("=====\n");
-        free(x.v); reader_free(r);
+        free(x.v); owners_clear(&r); reader_free(r);
     }
     return 0;
 }

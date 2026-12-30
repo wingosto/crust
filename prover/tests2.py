@@ -16,7 +16,11 @@ void drop(struct vec *a) { for (size_t i = 0; i < a->n; i++) { struct str x = TA
 void keep(struct view *v, const char *p COUNT(n) INTO(v), size_t n) { *v = (struct view){p, n}; }
 '''
 LATER='''static int psh(struct list *l, int x) { push(l, x); return 1; } static int look(const int *p COUNT(1), int k) { return p[0] + k; } static int look2(int k, const int *p COUNT(1)) { return p[0] + k; } static const int *head(const struct list *l) FROM(l) COUNT(1) { if (!l->cap) abort(); return l->v; } static struct list gl; static int pshg(int x) { return psh(&gl, x); } struct lent { const int *p COUNT(1); int k; };'''
+SELF='struct own2 { int *a OWNED OPT; const int *b OPT; };\nstruct in2 { struct own2 o; const int *c OPT; };\nstruct buf { int v[4]; int *cur OPT; }; struct nd { int x; struct nd *next OPT; }; struct st { int *a OWNED OPT; int *b OPT STAYS; }; struct tr { int x; struct tr *kid OWNED OPT; struct tr *up OPT; };\n int *mk1(void) OWNED COUNT(1) { int *p = malloc(4); if (!p) exit(1); return p; }\nvoid dr(struct own2 *x) { free(TAKE(x->a)); }\n'
 G={
+'self_fine_step':(m('int v[3] = {1, 2, 3}; struct cu b = {v, 3}; st1(&b); st2(&b); if (b.n) printf("%d\\n", b.p[0]);','struct cu { const int *p OPT COUNT(n); size_t n; }; void st1(struct cu *b) { if (b->n) *b = (struct cu){b->p + 1, b->n - 1}; } void st2(struct cu *b) { const int *q = b->p; size_t n = b->n; *b = (struct cu){q, n}; }'),'2'),
+'self_fine_list':(m('struct li l = {0}; l = (struct li){mk1(), 1}; struct vw a = {l.v}; a = (struct vw){a.p}; if (a.p) printf("%d\\n", *a.p); gr(&l);',SELF+'struct li { int *v OWNED OPT COUNT(n); size_t n; }; void gr(struct li *l) { int *v OWNED = TAKE(l->v); free(v); *l = (struct li){0, 0}; } struct vw { const int *p OPT; };'),'0'),
+'self_fine_parts':(m('int *p OWNED = mk1(); int k = 1; struct own2 y = {p, &k}; struct own2 x = {y.a, y.b}; if (x.b) printf("%d\\n", *x.b); free(x.a);',SELF+''),'1'),
 'while_used_first':(m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; int k = psh(&l, 2); l.v[0] = k; s = l.v[0]; printf("%d\\n", s); free(l.v);', LATER),'1'),
 'while_used_number':(m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; s = (int)l.n * 0 + psh(&l, 2); printf("%d\\n", s); free(l.v);', LATER),'1'),
 'while_used_twice':(m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; s = psh(&l, psh(&l, 2)); printf("%d\\n", s); free(l.v);', LATER),'1'),
@@ -80,6 +84,28 @@ G={
 'mutual':(m('printf("%d\\n", ev(10));','int od(int n); int ev(int n) { return n ? od(n - 1) : 1; } int od(int n) { return n ? ev(n - 1) : 0; }'),'1'),
 }
 R={
+'self_free_member':m('int *p OWNED = mk1(); struct own2 x = {p, p}; free(x.a); if (x.b) printf("%d\\n", *x.b);',SELF+''),
+'self_take':m('int *p OWNED = mk1(); struct own2 x = {p, p}; free(TAKE(x.a)); if (x.b) printf("%d\\n", *x.b);',SELF+''),
+'self_whole':m('int *p OWNED = mk1(); struct own2 y = {p, p}; struct own2 x = y; free(x.a); if (x.b) printf("%d\\n", *x.b);',SELF+''),
+'self_nested':m('int *p OWNED = mk1(); struct in2 x = {{p, 0}, p}; free(x.o.a); if (x.c) printf("%d\\n", *x.c);',SELF+''),
+'self_set_later':m('int *p OWNED = mk1(); struct own2 x = {p, 0}; x.b = x.a; free(x.a); if (x.b) printf("%d\\n", *x.b);',SELF+''),
+'self_fn':m('int *p OWNED = mk1(); struct own2 x = {p, p}; dr(&x); if (x.b) printf("%d\\n", *x.b);',SELF+''),
+'self_assign':m('int *p OWNED = mk1(); struct own2 x = {0}; x = (struct own2){p, p}; free(x.a); if (x.b) printf("%d\\n", *x.b);',SELF+''),
+'self_param':m('int *p OWNED = mk1(); struct own2 x = {p, 0}; f(&x);',SELF+'void f(struct own2 *x) { x->b = x->a; free(x->a); x->a = 0; if (x->b) printf("%d\\n", *x->b); }'),
+'self_param2':m('int *p OWNED = mk1(); struct own2 x = {p, 0}; f(&x); free(x.a); if (x.b) printf("%d\\n", *x.b);',SELF+'void f(struct own2 *x) { x->b = x->a; }'),
+'self_heap':m('int *p OWNED = mk1(); struct own2 *h OWNED = malloc(sizeof *h); if (!h) return 1; h->a = p; h->b = h->a; free(h->a); h->a = 0; if (h->b) printf("%d\\n", *h->b); free(h);',SELF+''),
+'self_buf_ret':m('struct buf b = f(); if (b.cur) printf("%d\\n", *b.cur);',SELF+'struct buf f(void) { struct buf x = {0}; x.cur = x.v; return x; }'),
+'self_buf_copy':m('struct buf y = {0}; { struct buf x = {0}; x.cur = x.v; y = x; } if (y.cur) printf("%d\\n", *y.cur);',SELF+''),
+'self_buf_param':m('struct buf y = {0}; { struct buf x = {0}; f(&x); y = x; } if (y.cur) printf("%d\\n", *y.cur);',SELF+'void f(struct buf *x) { x->cur = x->v; }'),
+'self_ring':m('struct nd b = {0}; struct nd *p = 0; { struct nd a = {0}; a.next = &b; b.next = &a; p = a.next->next; b.next = 0; } if (p) printf("%d\\n", p->x);',SELF+''),
+'self_ring2':m('struct nd a = {0}; struct nd y = {0}; { struct nd b = {0}; b.next = &b; y = b; } a = y; if (a.next) printf("%d\\n", a.next->x);',SELF+''),
+'self_up':m('struct tr *t OWNED = calloc(1, sizeof *t); if (!t) return 1; t->kid = calloc(1, sizeof *t); if (t->kid) { t->kid->up = t; struct tr *k OWNED = TAKE(t->kid); free(t); if (k && k->up) printf("%d\\n", k->up->x); free(k); }',SELF+''),
+'self_up2':m('struct tr *t OWNED = calloc(1, sizeof *t); if (!t) return 1; f(t); struct tr *k OWNED = TAKE(t->kid); free(t); if (k && k->up) printf("%d\\n", k->up->x); free(k);',SELF+'void f(struct tr *t) { t->kid = calloc(1, sizeof *t); if (t->kid) t->kid->up = t; }'),
+'self_intochain':m('struct vw v = {0}; struct ho h = {&v}; { int k = 1; f(&h, &k); } if (v.p) printf("%d\\n", *v.p);',SELF+'struct vw { int *p OPT; }; struct ho { struct vw *w OPT; }; void f(struct ho *h, int *p INTO(h)) { if (h->w) h->w->p = p; }'),
+'self_buf_assign':m('struct buf b = f(); if (b.cur) printf("%d\\n", *b.cur);',SELF+'struct buf f(void) { struct buf x = {0}; x = (struct buf){.cur = x.v}; return x; }'),
+'self_member':m('int *p OWNED = mk1(); struct own2 y = {p, 0}; struct own2 x = {y.a, y.a}; free(x.a); if (x.b) printf("%d\\n", *x.b);',SELF+''),
+'self_stays_lit':m('int *p OWNED = mk1(); struct st x = {p, p}; free(x.a); if (x.b) printf("%d\\n", *x.b);',SELF+''),
+'self_arr_store':m('int *p OWNED = mk1(); struct vw a[2] = {0}; a[1].p = p; free(p); if (a[1].p) printf("%d\\n", *a[1].p);',SELF+'struct li { int *v OWNED OPT COUNT(n); size_t n; }; void gr(struct li *l) { int *v OWNED = TAKE(l->v); free(v); *l = (struct li){0, 0}; } struct vw { const int *p OPT; };'),
 'while_used_assign':m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; l.v[0] = psh(&l, 2); printf("%d\\n", s); free(l.v);', LATER),
 'while_used_add':m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; s = l.v[0] + psh(&l, 2); printf("%d\\n", s); free(l.v);', LATER),
 'while_used_arg':m('struct list l = {0}; int s = 0; psh(&l, 1); pshg(1); if (l.cap < 1 || gl.cap < 1) return 1; s = look(l.v, psh(&l, 2)); printf("%d\\n", s); free(l.v);', LATER),

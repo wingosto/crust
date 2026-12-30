@@ -776,8 +776,10 @@ static void words_first(struct reader *r)      /* gives the words that the tool 
     WORDS(X)
 #undef X
 }
-static void reader_free(struct reader r)
+static void owners_free(struct owner o);
+static void reader_free(struct reader r)      /* after owners_clear */
 {
+    owners_free(r.o);
     names_free(r.names); free(r.text.v); free(r.t.v); free(r.nodes.v); free(r.types.v); free(r.kids.v); free(r.tmp.v); free(r.msg.v);
     map_free(r.typedefs); map_free(r.structs); map_free(r.fn); map_free(r.consts); map_free(r.globals); map_free(r.enums); map_free(r.enumt); map_free(r.inside); map_free(r.outside);
     map_free(r.mine_static); map_free(r.hasinit); map_free(r.values); map_free(r.mine); map_free(r.vec);

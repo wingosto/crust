@@ -48,6 +48,7 @@ slow prover.
 8. Memory from `malloc` and `realloc`, and all locals, start as zero.
 9. A struct can hold borrowed pointers and be passed, returned and copied. The tool follows how long they are valid. A struct
    that owns something is moved, not copied: the old one cannot be used afterwards.
+   Nothing may point into itself: `x.cur = x.buf`, `x.b = x.a` and rings of locals are errors, as in Rust. Keep an index instead.
 10. A function pointer only takes a function with the same types **and the same notes**. Calling a NULL one stops the program.
 11. All memory owned by globals and `static`s counts as one owner. After calling a function that uses such a global (also
     through others, a function pointer or another file), nothing borrowed from it may be used.

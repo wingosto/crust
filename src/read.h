@@ -28,6 +28,23 @@ LIST(nums, struct num)
 struct members { int at, n; };      /* name, type, name, type... in kids */
 LIST(shapes, struct members)
 
+
+/* ---- who owns what (owners.h). A set of names is a number too: 0 is empty, and the same set has the same number. */
+struct state { struct map gone, into; int dead; };      /* gone: places that may not be used, and why. into: what each variable points into: a set. dead: never reached */
+struct jump { struct state st; int label; struct ints vis; };      /* vis: the variables that were there */
+struct end { int root, kinds, why; };
+struct part { int e, from, to; };      /* a part of an expression, and which `ends` it caused */
+LIST(states, struct state)
+LIST(jumps, struct jump)
+LIST(ends, struct end)
+LIST(parts, struct part)
+struct owner {
+    struct shapes sets; struct ints pool;
+    struct map own, types, fixed, lend, firm, into, set_ids;      /* fixed: static variables */
+    struct map touch, loose, borrows;      /* of the whole file: functions */
+    struct ints vis; struct states brk, cont; size_t brk0, cont0; struct jumps jumps, entries; struct ends ends;
+    int fn, w, trace;                 /* the function, the statement */
+};
 struct reader {
     struct names names;
     struct text text;                 /* what is read; restrict is wiped out of it */
@@ -42,6 +59,7 @@ struct reader {
     int anon, threaded;
     struct map lib, known, used;      /* functions of the C library: their types. used: functions that were called */
     struct ints scope, blocks;        /* name, type, name, type...: the last one counts. blocks: where each block starts */
+    struct owner o;
     int t_int, t_size, t_diff, t_long2, t_void, t_star;      /* types that are often needed */
 };
 static const char *say(const struct reader *r, int id) FROM(r) TEXT { return word(&r->names, id); }

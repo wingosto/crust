@@ -141,13 +141,10 @@ def o(fill): return m('int a[64] = {0}, b[64] = {0}; struct cj j[4] = {0}; '+fil
 S={
 'two_ptrs':m('struct aj j[2] = {0}; int x = 0; j[0] = (struct aj){{&x, 0}}; j[1] = (struct aj){{0, &x}}; parallel(f, j, 2);','struct aj { int *p[2] OPT; }; void f(struct aj *j) { if (j->p[0]) *j->p[0] = 1; if (j->p[1]) *j->p[1] = 2; }'),
 'nested_same':m('struct ro r[3] = {0}; parallel(row, r, 3);','struct np { int *x; }; struct ro { int x[4]; }; void one1(struct np *p) { *p->x += 2; } void row(struct ro *r) { struct np n[2]; n[0] = (struct np){r->x}; n[1] = (struct np){r->x}; parallel(one1, n, 2); }'),
-'free_seen':m('struct mw j[2] = {0}; int *p OWNED = calloc(4, 4); if (!p) return 1; j[0] = (struct mw){p, 4, 0, 0}; const int *q = j[0].v; j[1] = (struct mw){0, 0, q, 0}; parallel(mwf, j, 2);','struct mw { int *v OWNED OPT COUNT(n); size_t n; const int *see OPT; int got; }; void mwf(struct mw *j) { if (j->see) j->got = *j->see; else free(TAKE(j->v)); }'),
 'out_overlaps':o('for (size_t i = 0; i < 4; i++) j[i] = (struct cj){a + i * 16, b + i * 15, 16};'),
 'out_same':o('for (size_t i = 0; i < 4; i++) j[i] = (struct cj){a, b, 16};'),
 'in_is_out':o('for (size_t i = 0; i < 4; i++) j[i] = (struct cj){b, b + i * 16, 16};'),
 'in_last':o('for (size_t i = 0; i < 4; i++) j[i] = (struct cj){a, b + i * 16, 16}; j[0] = (struct cj){b + 63, b, 1};'),
-'into_jobs':m('struct vj j[2] = {0}; j[0] = (struct vj){&j[1].x, 1}; parallel(vw, j, 2); return j[0].x;','struct vj { const int *p OPT; int x; }; void vw(struct vj *j) { if (j->p) j->x = *j->p; else j->x++; }'),
-'into_owned':m('int *p OWNED = calloc(4, 4); if (!p) return 1; struct oj j[2] = {0}; j[0] = (struct oj){p, 4, 0, 0}; const int *q = j[0].v; j[1].x = 0; j[1] = (struct oj){0, 0, q + 2, 0}; parallel(vw, j, 2); struct oj a = TAKE(j[0]); free(a.v); return j[1].x;','struct oj { int *v OWNED OPT COUNT(n); size_t n; const int *p OPT; int x; }; void vw(struct oj *j) { if (j->p) j->x = *j->p; if (j->v) j->v[2] = 5; }'.replace('if (j->v) j->v[2] = 5;','if (j->v) j->v[one(2)] = 5;')),
 'too_many':m('int a[4] = {0}; parallel(w2, a, (size_t)one(5)); return a[0];','void w2(int *x) { *x = 1; }'),
 'negative':m('int a[4] = {0}; parallel(w2, a, (size_t)one(-1)); return a[0];','void w2(int *x) { *x = 1; }'),
 'jobs_null':m('int *a OWNED = one(1) ? 0 : calloc(4, 4); parallel(w2, a, 2); free(a);','void w2(int *x) { *x = 1; }'),
@@ -324,7 +321,12 @@ RW={
 }
 A.PLAIN|={'sl_name','sl_swapped','sl_lock_condition','sl_wake_mutex'}
 SW={'sl_index':c('lock(&s->m); if (s->l.n > 0) { if (j->id < 9) { unlock(&s->m); lock(&s->m); } s->l.n = 0; } j->sum = s->l.v[s->l.n]; unlock(&s->m);')}
-G.update(GW); R.update(RW); S.update(SW)
+RI={      # jobs that point into other jobs
+'free_seen':m('struct mw j[2] = {0}; int *p OWNED = calloc(4, 4); if (!p) return 1; j[0] = (struct mw){p, 4, 0, 0}; const int *q = j[0].v; j[1] = (struct mw){0, 0, q, 0}; parallel(mwf, j, 2);','struct mw { int *v OWNED OPT COUNT(n); size_t n; const int *see OPT; int got; }; void mwf(struct mw *j) { if (j->see) j->got = *j->see; else free(TAKE(j->v)); }'),
+'into_jobs':m('struct vj j[2] = {0}; j[0] = (struct vj){&j[1].x, 1}; parallel(vw, j, 2); return j[0].x;','struct vj { const int *p OPT; int x; }; void vw(struct vj *j) { if (j->p) j->x = *j->p; else j->x++; }'),
+'into_owned':m('int *p OWNED = calloc(4, 4); if (!p) return 1; struct oj j[2] = {0}; j[0] = (struct oj){p, 4, 0, 0}; const int *q = j[0].v; j[1].x = 0; j[1] = (struct oj){0, 0, q + 2, 0}; parallel(vw, j, 2); struct oj a = TAKE(j[0]); free(a.v); return j[1].x;','struct oj { int *v OWNED OPT COUNT(n); size_t n; const int *p OPT; int x; }; void vw(struct oj *j) { if (j->p) j->x = *j->p; if (j->v) j->v[2] = 5; }'.replace('if (j->v) j->v[2] = 5;','if (j->v) j->v[one(2)] = 5;')),
+}
+R.update(RI); G.update(GW); R.update(RW); S.update(SW)
 GT={
 'until_end':(c('lock(&s->m); long long a = time_ms(), end = a + 60; while (!s->open && time_ms() < end) wait_until(&s->more, &s->m, end); unlock(&s->m); long long d = time_ms() - a; j->sum = d >= 60 && d < 2000;',TOTAL),'6'),
 'until_woken':(c('if (j->id == 0) { lock(&s->m); s->open = 1; unlock(&s->m); wake_all(&s->more); return; } lock(&s->m); long long end = time_ms() + 20000; while (!s->open && time_ms() < end) wait_until(&s->more, &s->m, end); j->sum = s->open; unlock(&s->m);',TOTAL),'5'),
