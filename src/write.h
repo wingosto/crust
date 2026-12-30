@@ -146,7 +146,7 @@ enum { K_NEEDS, K_INDEX, K_PAST };
 static int check_add(struct reader *r, struct check c, const char *key TEXT)
 {
     if (r->bad) return 0;
-    c.file = r->w.file; c.line = r->w.line; c.key = intern(r, key);
+    c.fn = r->fns.v[r->o.fn].name; c.file = r->w.file; c.line = r->w.line; c.key = intern(r, key);
     return checks_add(&r->w.log, c) + 1;
 }
 static int number_of(struct reader *r, int k) { struct num x = {.ok = 1, .v = (unsigned long long)(k < 0 ? 0 : k)}; return digits(r, x); }
@@ -1101,7 +1101,8 @@ static int member_code(struct reader *r, int e)
         int a = code(r, n.a);
         return FILL("($, $.$)", c, a, n.s);
     }
-    int t = typ(r, e), q = r->bad || r->w.bare ? 0 : cached(r, e);
+    typ(r, e);      /* says what is wrong with it */
+    int q = r->bad || r->w.bare ? 0 : cached(r, e);
     if (q) return q;
     int a = code(r, n.a);
     return FILL("$.$", a, n.s);

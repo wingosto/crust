@@ -1,0 +1,8 @@
+# 1 "/usr/include/x.h" 1 3
+typedef unsigned long long size_t; typedef long long ptrdiff_t; typedef struct file_ { int x; } FILE; extern _Noreturn void exit(int); extern void *malloc(size_t n);
+typedef _Atomic size_t atomic_size_t; __extension__ typedef long long wide; static inline int sys(int x) { return x; }
+# 1 "t.c" 2
+
+_Noreturn void die(int x); void die(int x) { for (;;) ; } extern int ext, ext2 = 3; extern int ext; static int st = 1; int inner, a_ = 2, b__c, __d; static struct tag2 { int v; } first = { 1 }, second = { .v = 2 }, third = { [0] = 1 }; int bad = ({ 1; }), after; int bad2 = { struct { int; } }, after2; struct { int k; } later; struct { int k; } later2 = { .a.b = { 1, { 2 } }, 3, }; char text[] = "a" "b" L"c", chr = 'x', esc = '\n';
+int noted(const int *p __count__(n), int n) __gives__(it > 0); int noted(const int *p, int n) { return p[n - 1]; } int noted(const int *p, int n); int noted2(int a __below__(4)); int noted2(int b) { return b; } int noted3(int a __below__(4)); int noted3(int a __below__(4)) { return a; } int plain(int a); int plain(int c) { return c; } int plain(int d) { return d; }
+__sum__(struct tag2, v, e, e->v, 3) __sum__(struct tag2, v, e, e->v, 4) __fact__(struct tag2, v, e, e->v < 3) __fact__(struct tag2, w, e, 1) _Static_assert(1, "x"); __attribute__((unused)) static inline int at1(void) { return 1; } __attribute__((noreturn)) void at2(void); [[nodiscard]] int at3(void); __attribute__((__noinline__, format(printf, 1, 2))) int at4(const char *f, ...); typedef int v4 __attribute__((vector_size(16))); int __attribute__((__vector_size__(8))) v8; __declspec(dllexport) int at5;

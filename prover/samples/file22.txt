@@ -1,0 +1,2 @@
+t.c:2: a call of something that is no function  [own_names]
+t.c:2: returns a pointer without OWNED  [malloc]

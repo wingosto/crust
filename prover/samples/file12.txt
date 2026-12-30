@@ -1,0 +1,6 @@
+  [not read]
+t.c:1: expected a name  [not read]
+t.c:1: i__j: a name that the tool uses itself
+t.c:1: not understood: ';'  [g]
+t.c:1: nothing is known of h3()  [h2]
+t.c:1: unknown name y  [h]

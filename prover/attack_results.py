@@ -1,7 +1,7 @@
 """Random programs around what a function says of its result: COUNT, GIVES, BELOW and WITH, with arguments that the
 call itself changes, and numbers that become smaller or change their sign on the way in. The program knows what is
 really there and says so before every access. python attack_results.py [seconds] [seed]"""
-import sys, os, random, subprocess, tempfile, time
+import sys, os, random, subprocess, tempfile, time, tool
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 H = Path(__file__).parent
@@ -46,8 +46,8 @@ def program(seed):
 def run(seed):
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         c = Path(d) / 'a.c'; x = Path(d) / 'a.exe'; c.write_text(program(seed), encoding='utf-8')
-        b = subprocess.run([sys.executable, str(H / 'crust.py'), str(c), '-o', str(x), '-O2', '-w'], capture_output=True, text=True, errors='replace')
-        if not x.exists(): return ('refused' if 'ERROR' in b.stdout and 'Traceback' not in b.stderr else 'broken'), seed, (b.stdout + b.stderr)[-1500:]
+        b = subprocess.run([tool.EXE, str(c), '-o', str(x), '-O2', '-w'], capture_output=True, text=True, errors='replace')
+        if not x.exists(): return ('refused' if 'NOT SAFE' in b.stdout and not b.stderr else 'broken'), seed, (b.stdout + b.stderr)[-1500:]
         out = 'ok'
         for i in range(2):
             try: q = subprocess.run([str(x), *'x' * i], capture_output=True, text=True, errors='replace', timeout=20)
@@ -61,6 +61,7 @@ def run(seed):
             if stopped: out = 'stopped'
         return out, seed, ''
 if __name__ == '__main__':
+    tool.ready()
     sec = float(sys.argv[1]) if len(sys.argv) > 1 else 45; seed = int(sys.argv[2]) if len(sys.argv) > 2 else 1; t0 = time.time(); n = {}; bad = []
     with ThreadPoolExecutor(min(12, os.cpu_count() or 4)) as ex:
         while time.time() - t0 < sec:

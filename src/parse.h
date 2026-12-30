@@ -768,5 +768,5 @@ static void reader_free(struct reader r)      /* after owners_clear */
     map_free(r.typedefs); map_free(r.structs); map_free(r.fn); map_free(r.consts); map_free(r.globals); map_free(r.enums); map_free(r.enumt); map_free(r.inside); map_free(r.outside);
     map_free(r.mine_static); map_free(r.hasinit); map_free(r.values); map_free(r.mine); map_free(r.vec);
     free(r.shapes.v); free(r.fns.v); free(r.nums.v); free(r.odd.v); free(r.skipped.v);
-    map_free(r.lib); map_free(r.known); map_free(r.used); free(r.scope.v); free(r.blocks.v);
+    map_free(r.seen); free(r.trusted.v); map_free(r.lib); map_free(r.known); map_free(r.used); free(r.scope.v); free(r.blocks.v);
 }

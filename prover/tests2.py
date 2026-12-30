@@ -428,6 +428,7 @@ if sys.platform!='win32':
     R.update({'stream_set':m('stdout = 0;'),'stream_free':m('free(stdout);'),'stream_close':m('fclose(stdout);'),'stream_address':m('FILE **p = &stdout; *p = 0;'),'stream_local':m('FILE *stdout = 0; fputs("x", stdout);'),'stream_number':m('int stdin = 5; return stdin;'),'stream_member':m('return stdin->_flags;')})
     A.PLAIN|={'stream_set','stream_address','stream_member'}|({'attr_section','attr_alias'} if sys.platform=='darwin' else set())
 if __name__=='__main__':
+    A.tool.ready()
     J=[('good',n,s,w) for n,(s,w) in G.items()]+[('refuse',n,s,0) for n,s in R.items()]+[('stop',n,s,0) for n,s in S.items()]
     J=[(*j[:2],A.HEAD.split('#include "notes.h"')[1]*0+j[2],j[3]) for j in J if not sys.argv[1:] or j[1] in sys.argv[1:]]
     with ProcessPoolExecutor(11,initializer=A.head,initargs=(A.HEAD,)) as ex: X=list(ex.map(A.run,J))

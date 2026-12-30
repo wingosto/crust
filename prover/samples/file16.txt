@@ -1,0 +1,5 @@
+t.c: struct tag: g2 is GUARDED by something that is no mutex next to it
+t.c: struct tag: g2 is GUARDED, so it can have no other note than OWNED, OPT and TEXT
+t.c: struct tag: n is GUARDED by something that is no mutex next to it
+t.c: struct tag: n is GUARDED: that works for numbers, for pointers that are OWNED, and for arrays and structs of those (without a mutex or _Atomic in them)
+t.c: struct tag: n is _Atomic, so it can have no note, and no width in bits

@@ -1,0 +1,3 @@
+t.c:4: a function with other types or notes than expected  [fits]
+t.c:6: cannot look inside union raw  [deep]
+t.c:7: goes backwards from a pointer  [numbers]

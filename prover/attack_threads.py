@@ -1,7 +1,7 @@
 """attack.py for threads: breaks working threaded programs at random. What still builds as safe is run with race.c, which finds
 every data race whatever the order the threads ran in, and with guard.c, which finds wrong memory use.
-    python attack_threads.py [seconds] [seed] [weakening]"""
-import random, re, subprocess, sys, tempfile, time, os
+    python attack_threads.py [seconds] [seed]"""
+import random, re, subprocess, sys, tempfile, time, os, tool
 import attack as K
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -27,16 +27,13 @@ def mutate(src,rnd,others):
     if rnd.random()<.3:                                       # weaken the declarations too
         head,body=c.split(K.CUT,1); body=re.sub(r'__guarded__\(\w+\)|_Atomic|atomic_int',lambda m: m[0] if rnd.random()<.85 else 'int' if m[0]=='atomic_int' else '',body); c=head+K.CUT+body
     return c
-def start(s,g): global SRC, OBJ; SRC=s; OBJ=g
+def start(s,g,x): global SRC, OBJ, EXE; SRC=s; OBJ=g; EXE=x
 def one(q,d,c,rnd):
     """'' refused, 'ok', 'stopped', or what went wrong."""
-    import crust, strict2
-    ready=K.Ready(); ready.stdout=c
-    try: f=crust.read((str(q),[],ready))
-    except Exception as x: return 'CRASH '+repr(x)[:150]
-    if f['errors'] or [z for z in f['needs'] if z not in f['has']] or crust.races([f]) or 'par_go_(par_run' not in f['text']: return ''
-    t=d/'g.c'; t.write_text('#define CRUST\n#define PAR_TEST_\nvoid *calloc(__SIZE_TYPE__, __SIZE_TYPE__);\n'+crust.STOP+'\n'.join(f'#define fail_{k}() crust_stop("{crust.message(v)}")' for k,v in f['log'].items())+'\n'+f['text'],encoding='utf-8')
-    r=subprocess.run(['gcc',rnd.choice(('-O0','-O1','-O2')),'-c','-w','-std=gnu17','-fsanitize=thread','-fno-tree-vectorize',*crust.SAFE,*K.NB,*K.INC,str(t),'-o',str(d/'g.o')],capture_output=True,text=True)
+    t=d/'g.c'; q.write_bytes(c.encode('utf-8','replace')); f,said=tool.checked(q,t,EXE)
+    if said.startswith('CRASH'): return said[:200]
+    if f is None or 'par_go_(par_run' not in f: return ''
+    r=subprocess.run(['gcc',rnd.choice(('-O0','-O1','-O2')),'-c','-w','-DPAR_TEST_','-std=gnu17','-fsanitize=thread','-fno-tree-vectorize',*tool.SAFE,*K.NB,*K.INC,str(t),'-o',str(d/'g.o')],capture_output=True,text=True)
     if not r.returncode: r=subprocess.run(['gcc',str(d/'g.o'),*OBJ,*W,'-o',str(d/'g.exe')],capture_output=True,text=True)
     if r.returncode: return 'GCC '+' '.join(l for l in r.stderr.splitlines() if 'error' in l or 'undefined' in l)[:170]
     for k in range(20):                                       # Windows may still be looking at a new file
@@ -48,24 +45,24 @@ def one(q,d,c,rnd):
     if 'RACE' in e or 'HOLE' in e or code in (0xC0000005,0xC0000374,0xFFFFFFF5,0xFFFFFFF9,77,78,79): return f'HOLE {code:#x} {e[-90:]}'
     return 'stopped' if 'stopped:' in e else 'ok'
 def work(job):
-    seed,sec,weak=job; import crust, strict2, threads; exec(weak,{'s':strict2,'O':strict2.Owners,'T':threads,'sc':crust}); rnd=random.Random(seed); src=SRC; end=time.time()+sec; n=0; got={}; holes=[]; fine=[]
-    with tempfile.TemporaryDirectory() as d:
-        d=Path(d); q=d/'t.c'
+    seed,sec=job; rnd=random.Random(seed); src=SRC; end=time.time()+sec; n=0; got={}; holes=[]; fine=[]
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        d=Path(d); q=d/'t.i'
         while time.time()<end:
             base=rnd.choice(fine) if fine and rnd.random()<.35 else rnd.choice(src); c=mutate(base,rnd,src); n+=1; w=one(q,d,c,rnd); k=w.split(' ')[0]; got[k]=got.get(k,0)+1
             if k in ('CRASH','GCC','HOLE'): holes.append((w,c))
             elif k=='ok' and len(c)<60000: fine=(fine+[c])[-50:]
     return n,got,holes
 if __name__=='__main__':
-    sec=int(sys.argv[1]) if len(sys.argv)>1 else 50; seed=int(sys.argv[2]) if len(sys.argv)>2 else 1; weak=sys.argv[3] if len(sys.argv)>3 else ''
-    T=tempfile.TemporaryDirectory(); g=[str(Path(T.name)/f'{n}.o') for n in ('guard','race')]; N=int(os.environ.get('ATTACKERS','8')); O=H/'holes'; O.mkdir(exist_ok=True)
+    sec=int(sys.argv[1]) if len(sys.argv)>1 else 50; seed=int(sys.argv[2]) if len(sys.argv)>2 else 1; tool.ready()
+    T=tempfile.TemporaryDirectory(ignore_cleanup_errors=True); g=[str(Path(T.name)/f'{n}.o') for n in ('guard','race')]; N=int(os.environ.get('ATTACKERS','8')); O=H/'holes'; O.mkdir(exist_ok=True)
     for n,o in zip(('guard','race'),g): subprocess.run(['gcc','-O2','-w','-DRACE','-c',str(H/f'{n}.c'),'-o',o],check=True)
     with ProcessPoolExecutor(N) as ex: S=list(ex.map(K.prepare,[s for _,s in programs()]))
     import tests3 as C                                        # a full stack in a thread is a clean stop, and has to be seen as one
-    start(S,g); deep=K.prepare(C.A.HEAD+'void end_of_help_(void);\n'+C.m('struct dj js[4] = {0}; parallel(dw, js, 4);','struct dj { int x; }; void down(struct dj *j, int n) { int a[64] = {0}; a[n & 63] = n; j->x += a[one(3)]; down(j, n + 1); j->x += a[one(5)]; } void dw(struct dj *j) { down(j, 0); }'))
-    with tempfile.TemporaryDirectory() as d: w=one(Path(d)/'t.c',Path(d),deep,random.Random(1))
+    start(S,g,tool.EXE); deep=K.prepare(C.A.HEAD+'void end_of_help_(void);\n'+C.m('struct dj js[4] = {0}; parallel(dw, js, 4);','struct dj { int x; }; void down(struct dj *j, int n) { int a[64] = {0}; a[n & 63] = n; j->x += a[one(3)]; down(j, n + 1); j->x += a[one(5)]; } void dw(struct dj *j) { down(j, 0); }'))
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d: w=one(Path(d)/'t.i',Path(d),deep,random.Random(1))
     if w not in (('ok',) if os.name=='nt' else ('stopped',)): raise SystemExit(f'a full stack in a thread is seen as: {w or "refused"}')
-    with ProcessPoolExecutor(N,initializer=start,initargs=(S,g)) as ex: X=list(ex.map(work,[(seed*1000+i,sec,weak) for i in range(N)]))
+    with ProcessPoolExecutor(N,initializer=start,initargs=(S,g,tool.EXE)) as ex: X=list(ex.map(work,[(seed*1000+i,sec) for i in range(N)]))
     all_={}
     for x in X:
         for k,v in x[1].items(): all_[k]=all_.get(k,0)+v

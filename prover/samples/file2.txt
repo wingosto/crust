@@ -1,0 +1,5 @@
+t.c:1: FACT needed the solver, which crust no longer has  [not read]
+t.c:1: GROWS needed the solver, which crust no longer has  [not read]
+t.c:1: IN needed the solver, which crust no longer has  [not read]
+t.c:1: cannot look inside struct s  [d]
+t.c:1: expected '(', found 'int'  [not read]

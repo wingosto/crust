@@ -24,25 +24,40 @@ There are threads too: `parallel`, `mutex`, `GUARDED`, `condition`. All rules ar
 
 ## Use
 
-You need Python 3.12 or newer and GCC, both in `PATH`, on a 64-bit system. Nothing else.
+You need GCC in `PATH`, on a 64-bit system. Nothing else. Build `crust` once, in this folder:
+
+```
+gcc -O2 -w -pthread -Iinclude src/crust.c -o crust          Linux, macOS
+gcc -O2 -w -Iinclude src/crust.c -o crust.exe               Windows
+```
+
+`crust` is written in its own safe C, so it can build itself from then on, with all checks: `./crust src/crust.c -o crust2`, and put that one in its place. It looks for the folder `include` next to it.
 
 ```
 ./crust program.c -o program            Linux, macOS
 crust program.c -o program.exe          Windows
+crust a.c b.c -o program -O2 -lm        several files, GCC's flags and libraries
 crust program.c --check                 only say what is wrong, and which checks stay
+crust program.c --emit -o safe.c        the C with its checks, as GCC gets it
 ```
 
 On macOS `gcc` is really Clang, which does not work here. Run `brew install gcc`, and put a link called `gcc` to it first in `PATH`.
 
 ## Tests
 
+The tests need Python 3.12. They build `crust` first if it is older than its source.
+
 ```
 cd prover
 python tests.py                         memory rules: programs that must work, be refused, or stop
 python tests2.py
 python tests3.py                        threads
+python tests4.py                        the command: several files, flags
+python broken.py 60 1                   programs that are wrong: the right errors, and never a crash
 python stress.py                        sleeping threads, many times
 python attack.py 60 1                   breaks programs at random; what still builds may never touch wrong memory (Windows, Linux)
+python attack_results.py 60 1           the same for what functions promise of their results
+python attack_loops.py 60 1             random loops: with and without checks they have to do the same
 python attack_threads.py 60 1           the same for threads, with a race detector
 python weaken_threads.py                turns rules off one by one: the tests have to notice
 python programs/bench.py                speed against plain C, and Rust if it is installed
@@ -50,20 +65,18 @@ python programs/bench.py                speed against plain C, and Rust if it is
 
 GitHub runs them on Windows, Linux (x86-64 and ARM) and macOS (ARM) after every push.
 
-## crust in crust
+## How it is made
 
-`crust` is Python today (`prover/`). It is being rewritten in C with its own notes (`src/`), one part at a time. The Python version stays until both give the same answers.
+`crust` is written in crust: safe C with its own notes, in `src/`. One function is `UNSAFE`: the call of `system()` that starts GCC.
 
-| Part | |
+| File | |
 |---|---|
-| Reading C | done: `src/base.h`, `words.h`, `read.h`, `parse.h` |
-| Ownership, and the C with checks | done: `src/types.h` works out what every expression is, `src/owners.h` who owns and borrows what, `src/write.h` writes out the C with its checks, `src/unit.h` puts the whole file together |
-| Threads | done: `src/threads.h`: what threads may share, which mutex is locked where, and `parallel()` |
-| Solver | left out: ordinary C never used it. What needed it is checked when the program runs, or refused |
-| The command | next |
+| `base.h`, `words.h`, `read.h`, `parse.h`, `library.h` | read C, and what the functions of the C library promise |
+| `types.h`, `owners.h` | what every expression is; who owns and borrows what |
+| `write.h`, `threads.h`, `unit.h` | write the C with its checks; what threads may share; the whole file |
+| `facts.h`, `crust.c` | whether several files agree; the command |
 
-`python prover/same_read.py 60 1` builds the new part with crust and compares it with the Python version, on all tests and on programs broken at random.
-
+There is no solver: what cannot be shown with simple rules is checked when the program runs, or refused.
 ## What it does not promise
 
 `crust` is new. It is tested, not proved, and holes were found and closed along the way, so there may be more.

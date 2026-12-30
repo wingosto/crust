@@ -1,0 +1,2 @@
+x.c:2: nothing is known of cc()  [two]
+x.c:2: nothing is known of proto()  [one]

@@ -2,10 +2,10 @@
 import platform,subprocess,sys,tempfile,time
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-H=Path(__file__).parent; X86=platform.machine().lower() in ('amd64','x86_64'); F=['-O3']+['-march=x86-64-v3']*X86; bad=0; D=tempfile.mkdtemp()
+H=Path(__file__).parent; sys.path.insert(0,str(H.parent)); import tool; tool.ready(); X86=platform.machine().lower() in ('amd64','x86_64'); F=['-O3']+['-march=x86-64-v3']*X86; bad=0; D=tempfile.mkdtemp()
 def make(n):
     a=subprocess.run(['gcc',*F,'-std=gnu17','-Wall','-I',str(H.parent.parent/'include'),str(H/f'{n}.c'),'-o',f'{D}/{n}_plain.exe'],capture_output=True,text=True)
-    t=time.time(); b=subprocess.run([sys.executable,str(H.parent/'crust.py'),str(H/f'{n}.c'),*F,'-o',f'{D}/{n}_safe.exe'],capture_output=True,text=True); return n,a.stderr,b.stdout,b.stderr,time.time()-t
+    t=time.time(); b=subprocess.run([tool.EXE,str(H/f'{n}.c'),*F,'-o',f'{D}/{n}_safe.exe'],capture_output=True,text=True); return n,a.stderr,b.stdout,b.stderr,time.time()-t
 def run(x): t=time.perf_counter(); r=subprocess.run([x],capture_output=True,text=True); return time.perf_counter()-t,(r.returncode,r.stdout,r.stderr)
 with ThreadPoolExecutor(5) as ex: M=list(ex.map(make,sys.argv[1:] or ['words','sort','matrix','matrix_simple','tree','bytes','count','calc']))
 for n,w,o,e,t in M:

@@ -1,0 +1,6 @@
+# 1 "/usr/include/x.h" 1 3
+typedef unsigned long long size_t; typedef long long ptrdiff_t; typedef struct file_ { int x; } FILE; extern _Noreturn void exit(int); extern void *malloc(size_t n);
+typedef _Atomic size_t atomic_size_t; __extension__ typedef long long wide; static inline int sys(int x) { return x; }
+# 1 "t.c" 2
+
+typedef unsigned long long size_t; typedef int (*op)(int a); typedef int (*rop)(int a) __unsafe__; int risky(int a) __unsafe__ { return a; } int calm(int a) { return a; } static int still(int a) { return a; } int uses(int k, _Atomic int *n, int **p, _Atomic size_t *z) { op a = risky; op b = calm; op c = still; a = k ? risky : calm; a = k ? still : risky; int e = 0; __atomic_compare_exchange_n(n, &e, 1, 0, 5, 5); __atomic_compare_exchange_n(&n[0], &e, 1, 0, 5, 5); __atomic_compare_exchange_n(&z[0], &e, 1, 0, 5, 5); __atomic_fetch_add(&z[0], 1, 5); __atomic_fetch_add(&n[0], 1, 5); __atomic_fetch_sub(z, 1); __atomic_fetch_sub(&z[0], 1); rop q = risky; q = calm; q = k ? risky : risky; __atomic_exchange_n(p, 0, 5); __atomic_exchange_n(&p[0], 0, 5); __atomic_exchange_n(&z[0], 1, 5); __atomic_exchange_n(&k, 1, 5); __atomic_exchange_n(&none, 1, 5); __atomic_fetch_or(); __lock__(n); __time_ms__(); __wait_until__(n, n, 3); __parallel__(uses, n, 2); (&z[0])[0]; return 0; }

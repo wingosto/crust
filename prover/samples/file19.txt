@@ -1,0 +1,10 @@
+:0: expected ';', found ''  [not read]
+other.h:2: this pragma may change what the code means
+other.h:4: this pragma may change what the code means
+other.h:5: this pragma may change what the code means
+other.h:7: this pragma may change what the code means
+t.c:9: expected a name  [not read]
+t.c:9: expected a type, found "'c'"  [not read]
+t.c:9: expected a type, found '"loose"'  [not read]
+t.c:9: expected a type, found '$'  [not read]
+t.c:9: expected a type, found 'cb'  [not read]

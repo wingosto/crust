@@ -1,13 +1,14 @@
 """The programs with sleeping threads many times over, plain C and safe C: a wake that gets lost shows as a program that hangs.
     python stress.py [seconds for each]"""
-import subprocess,sys,tempfile,time
+import subprocess,sys,tempfile,time,tool
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tests3 as C
+tool.ready()
 H=Path(__file__).parent; SEC=float(sys.argv[1]) if len(sys.argv)>1 else 8
 def build(x):
     n,(s,w)=x; q=d/f'{n}.c'; q.write_text(C.A.HEAD+s,encoding='utf-8')
-    for c in (['gcc','-O2','-w','-I',str(H.parent/'include'),str(q),'-o',str(d/f'{n}_p.exe')],[sys.executable,str(H/'crust.py'),str(q),'-o',str(d/f'{n}_s.exe'),'-O2','-w']):
+    for c in (['gcc','-O2','-w','-I',str(H.parent/'include'),str(q),'-o',str(d/f'{n}_p.exe')],[tool.EXE,str(q),'-o',str(d/f'{n}_s.exe'),'-O2','-w']):
         r=subprocess.run(c,capture_output=True,text=True)
         if r.returncode: raise SystemExit(f'{n}: {r.stdout[-600:]}{r.stderr[-1500:]}')
     return [(n+k,str(d/f'{n}{k}.exe'),w) for k in ('_p','_s')]

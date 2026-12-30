@@ -1,0 +1,173 @@
+locks.c: <1>: x is GUARDED by something that is no mutex next to it
+locks.c: <20>: q is GUARDED by something that is no mutex next to it
+locks.c: global: galias is GUARDED: that works for numbers, for pointers that are OWNED, and for arrays and structs of those (without a mutex or _Atomic in them)
+locks.c: global: galias is _Atomic, so it can have no note, and no width in bits
+locks.c: global: garr2 is GUARDED by something that is no mutex next to it
+locks.c: global: gat is _Atomic, so it can have no note, and no width in bits
+locks.c: global: go2 is GUARDED by something that is no mutex next to it
+locks.c: global: gp is GUARDED: put this pointer in a struct, and make that GUARDED
+locks.c: gmj: what threads share starts as {0}, or with names: {.limit = 5}
+locks.c: gq: a pointer to an _Atomic number: use a pointer to the struct it is in
+locks.c: struct j35: q: a pointer to an _Atomic number: use a pointer to the struct it is in
+locks.c: struct s1: a is GUARDED by something that is no mutex next to it
+locks.c: struct s2: p is GUARDED: put this pointer and its length in a struct, and make that GUARDED
+locks.c: struct s2: the note of p depends on a number that other threads may change
+locks.c: struct s3: p is GUARDED: that works for numbers, for pointers that are OWNED, and for arrays and structs of those (without a mutex or _Atomic in them)
+locks.c: struct s3: u is GUARDED: that works for numbers, for pointers that are OWNED, and for arrays and structs of those (without a mutex or _Atomic in them)
+locks.c: struct s3: y is GUARDED: that works for numbers, for pointers that are OWNED, and for arrays and structs of those (without a mutex or _Atomic in them)
+locks.c: struct s3: y is _Atomic, so it can have no note, and no width in bits
+locks.c: struct s3: z is GUARDED: that works for numbers, for pointers that are OWNED, and for arrays and structs of those (without a mutex or _Atomic in them)
+locks.c: struct s4: q: a pointer to an _Atomic number: use a pointer to the struct it is in
+locks.c: struct s4: r: a pointer to an _Atomic number: use a pointer to the struct it is in
+locks.c: struct s4: the note of p depends on a number that other threads may change
+locks.c: struct s4: v is GUARDED by something that is no mutex next to it
+locks.c: struct s4: w is GUARDED by something that is no mutex next to it
+locks.c: struct s6: u: what threads share cannot be in a union
+locks.c: struct s7: bad is GUARDED: that works for numbers, for pointers that are OWNED, and for arrays and structs of those (without a mutex or _Atomic in them)
+locks.c: struct s7: next is GUARDED: that works for numbers, for pointers that are OWNED, and for arrays and structs of those (without a mutex or _Atomic in them)
+locks.c: struct s8: b1 is GUARDED: that works for numbers, for pointers that are OWNED, and for arrays and structs of those (without a mutex or _Atomic in them)
+locks.c: struct s8: b2 is GUARDED: that works for numbers, for pointers that are OWNED, and for arrays and structs of those (without a mutex or _Atomic in them)
+locks.c: struct s8: b3 is GUARDED: that works for numbers, for pointers that are OWNED, and for arrays and structs of those (without a mutex or _Atomic in them)
+locks.c: struct s8: b4 is GUARDED: that works for numbers, for pointers that are OWNED, and for arrays and structs of those (without a mutex or _Atomic in them)
+locks.c: struct s8: f is GUARDED: that works for numbers, for pointers that are OWNED, and for arrays and structs of those (without a mutex or _Atomic in them)
+locks.c: struct s8: the note of f depends on a number that other threads may change
+locks.c: syn1: what threads share starts as {0}, or with names: {.limit = 5}
+locks.c: union s5: m: what threads share cannot be in a union
+locks.c: y4: what threads share starts as {0}, or with names: {.limit = 5}
+locks.c: z5: what threads share starts as {0}, or with names: {.limit = 5}
+locks.c:26: a global pointer  [use4]
+locks.c:26: a global pointer  [use5]
+locks.c:26: a global pointer  [use6]
+locks.c:26: a global that points to something that may end  [use14]
+locks.c:26: cannot look inside ptr  [use11]
+locks.c:26: k: _Atomic numbers live in a struct or a global  [use18]
+locks.c:27: a is GUARDED, and its mutex is not locked here  [lk2]
+locks.c:27: a mutex is locked in one case and not in another: after an if  [lk8]
+locks.c:27: b is GUARDED, and its mutex is not locked here  [lk4]
+locks.c:27: ends with a mutex still locked  [lk7]
+locks.c:27: locks a mutex that is locked already  [lk5]
+locks.c:27: returns with a mutex still locked  [lk3]
+locks.c:27: unlocks a mutex that is not locked here  [lk6]
+locks.c:28: a goto while a mutex is locked  [lp10]
+locks.c:28: a mutex is locked in one case and not in another: at a break  [lp12]
+locks.c:28: a mutex is locked in one case and not in another: at a break  [lp4]
+locks.c:28: a mutex is locked in one case and not in another: at a case  [lp8]
+locks.c:28: a mutex is locked in one case and not in another: at a continue  [lp13]
+locks.c:28: a mutex is locked in one case and not in another: at a continue  [lp5]
+locks.c:28: a mutex is locked in one case and not in another: round a loop  [lp2]
+locks.c:28: b is GUARDED, and its mutex is not locked here  [lp6]
+locks.c:28: returns with a mutex still locked  [lp14]
+locks.c:29: a static pointer  [nm18]
+locks.c:29: b is GUARDED, and its mutex is not locked here  [nm1]
+locks.c:29: b is GUARDED, and its mutex is not locked here  [nm8]
+locks.c:29: b is GUARDED: use it through a pointer variable that stays the same, as in  struct shared *s = j->s;  [nm16]
+locks.c:29: gn is GUARDED, and its mutex is not locked here  [nm5]
+locks.c:29: lock through a pointer variable that stays the same, as in  struct shared *s = j->s; lock(&s->m);  [nm2]
+locks.c:29: lock through a pointer variable that stays the same, as in  struct shared *s = j->s; lock(&s->m);  [nm3]
+locks.c:29: lock through a pointer variable that stays the same, as in  struct shared *s = j->s; lock(&s->m);  [nm6]
+locks.c:29: lock through a pointer variable that stays the same, as in  struct shared *s = j->s; lock(&s->m);  [nm9]
+locks.c:29: lock() and unlock() need &s->m, where m is a mutex  [nm13]
+locks.c:29: lock() and unlock() need &s->m, where m is a mutex  [nm14]
+locks.c:29: lock() needs the address of something  [nm12]
+locks.c:29: locks something const  [nm11]
+locks.c:29: the address of a pointer or array  [nm10]
+locks.c:29: unlock through a pointer variable that stays the same, as in  struct shared *s = j->s; unlock(&s->m);  [nm15]
+locks.c:30: += on an _Atomic float or double: use a mutex, or add up in the job  [in11]
+locks.c:30: a note depends on b, which other threads may change  [in25]
+locks.c:30: a note depends on ga, which other threads may change  [in21]
+locks.c:30: a note depends on gn, which other threads may change  [in22]
+locks.c:30: a pointer becomes a number  [in2]
+locks.c:30: a pointer from an expression with side effects  [in7]
+locks.c:30: a struct that threads share cannot be read or written as a whole  [in6]
+locks.c:30: a: _Atomic numbers live in a struct or a global  [in18]
+locks.c:30: a: _Atomic numbers live in a struct or a global  [in20]
+locks.c:30: a: a struct that threads share cannot be copied: use a pointer  [in19]
+locks.c:30: an array that threads share: use its elements, one by one  [in29]
+locks.c:30: b is GUARDED, and its mutex is not locked here  [in9]
+locks.c:30: k: GUARDED is for members of a struct, and globals  [in15]
+locks.c:30: k: _Atomic numbers live in a struct or a global  [in14]
+locks.c:30: l is used, but what it points into is GUARDED by s->m, which was unlocked  [in10]
+locks.c:30: memset over pointers  [in13]
+locks.c:30: no member state  [in1]
+locks.c:30: returns memory from an unknown arena  [in26]
+locks.c:30: s-> was moved and not put back  [in4]
+locks.c:30: s->l was moved and not put back before unlock(): use TAKE, or put something back  [in27]
+locks.c:30: t-> was moved and not put back  [in3]
+locks.c:30: x: what threads share starts as {0}, or with names: {.limit = 5}  [in5]
+locks.c:31: lock() is a statement of its own  [sl8]
+locks.c:31: wait_on() needs &s->c and &s->m, where c is a condition and m a mutex; wake_one() and wake_all() need &s->c  [sl3]
+locks.c:31: wait_on() needs its mutex locked here  [sl10]
+locks.c:31: wait_on() needs its mutex locked here  [sl2]
+locks.c:31: wake_one() is a statement of its own  [sl6]
+locks.c:31: wakes something const  [sl5]
+locks.c:33: parallel() needs an array of jobs  [pr11]
+locks.c:33: parallel() needs the name of a function  [pr12]
+locks.c:33: parallel() needs the name of a function  [pr13]
+locks.c:33: parallel() needs the name of a function  [pr18]
+locks.c:33: parallel() with side effects in its array  [pr10]
+locks.c:33: parallel(work, jobs, n)  [pr14]
+locks.c:33: parallel(work, jobs, n): n is a number  [pr9]
+locks.c:33: threads run w9(), which uses hid1, which another thread may change: make it const, _Atomic or GUARDED
+locks.c:33: w2() has to be  void w2(T *job)  for an array of T  [pr8]
+locks.c:33: w3() has to be  void w3(T *job)  for an array of T  [pr3]
+locks.c:33: w4() has to be  void w4(T *job)  for an array of T  [pr4]
+locks.c:33: w5() has to be  void w5(T *job)  for an array of T  [pr5]
+locks.c:33: w7() has to be  void w7(T *job)  for an array of T  [pr7]
+locks.c:36: a job is a number or a struct  [r22]
+locks.c:36: a job with a long array of pointers  [r2]
+locks.c:36: a job with a pointer in a union  [r4]
+locks.c:36: a job with a pointer to a function  [r3]
+locks.c:36: job.deep leads to pointers that borrow: nobody knows what else leads there  [r17]
+locks.c:36: job.m: a pointer to a mutex: use one to the struct it is in  [r10]
+locks.c:36: job.n leads to pointers that borrow: nobody knows what else leads there  [r19]
+locks.c:36: job.n: threads cannot be given this kind of pointer  [r23]
+locks.c:36: job.pp: threads cannot be given this kind of pointer  [r11]
+locks.c:36: job.t leads to more pointers, and a job can write through another pointer: it could be the same memory  [r7]
+locks.c:36: job.t leads to more pointers: a job may own such memory, or only read it (const)  [r5]
+locks.c:36: job.t leads to pointers that borrow: nobody knows what else leads there  [r18]
+locks.c:36: job.t owns memory with more pointers in it, and another pointer of a job could lead into that  [r20]
+locks.c:36: job.t owns memory with more pointers in it, and another pointer of a job could lead into that  [r9]
+locks.c:36: job.up leads to pointers that borrow: nobody knows what else leads there  [r15]
+locks.c:36: job.v: threads cannot be given this kind of pointer  [r12]
+locks.c:38: job.e: threads cannot be given this kind of pointer  [r43]
+locks.c:38: job.in.t owns memory with more pointers in it, and another pointer of a job could lead into that  [r42]
+locks.c:38: job.n leads to pointers that borrow: nobody knows what else leads there  [r35]
+locks.c:38: job.n leads to pointers that borrow: nobody knows what else leads there  [r36]
+locks.c:38: job.n leads to pointers that borrow: nobody knows what else leads there  [r41]
+locks.c:38: job.t leads to more pointers, and a job can write through another pointer: it could be the same memory  [r32]
+locks.c:38: job.t owns memory with more pointers in it, and another pointer of a job could lead into that  [r34]
+locks.c:38: job.t[0] leads to more pointers: a job may own such memory, or only read it (const)  [r30]
+locks.c:40: a global with pointers  [al10]
+locks.c:40: a global with pointers  [al18]
+locks.c:41: b is GUARDED, and its mutex is not locked here  [wk21]
+locks.c:42: TAKE needs a member or an element  [tk1]
+locks.c:42: an array that threads share: use its elements, one by one  [ar1]
+locks.c:42: an array that threads share: use its elements, one by one  [ar4]
+locks.c:42: the address of something temporary  [dr1]
+locks.c:44: job.t leads to pointers that borrow: nobody knows what else leads there  [r46]
+locks.c:44: job.t leads to pointers that borrow: nobody knows what else leads there  [r47]
+locks.c:44: job.t owns memory with more pointers in it, and another pointer of a job could lead into that  [r44]
+locks.c:46: a label while a mutex is locked  [bl6]
+locks.c:46: a mutex is locked in one case and not in another: at a case  [bl3]
+locks.c:46: ends with a mutex still locked  [bl1]
+locks.c:46: ends with a mutex still locked  [bl4]
+locks.c:46: ends with a mutex still locked  [sw1]
+locks.c:46: galias is GUARDED, and its mutex is not locked here  [at3]
+locks.c:46: returns with a mutex still locked  [bl5]
+locks.c:46: wait_on() needs &s->c and &s->m, where c is a condition and m a mutex; wake_one() and wake_all() need &s->c  [wk25]
+locks.c:46: wrong number of arguments  [wk23]
+locks.c:46: wrong number of arguments  [wk24]
+locks.c:48: a struct with pointers as one value: write its members out, { {...} }, or put it in afterwards  [vv10]
+locks.c:48: a struct with pointers as one value: write its members out, { {...} }, or put it in afterwards  [vv2]
+locks.c:48: a struct with pointers as one value: write its members out, { {...} }, or put it in afterwards  [vv4]
+locks.c:48: a struct with pointers as one value: write its members out, { {...} }, or put it in afterwards  [vv5]
+locks.c:48: a struct with pointers as one value: write its members out, { {...} }, or put it in afterwards  [vv6]
+locks.c:48: a struct with pointers as one value: write its members out, { {...} }, or put it in afterwards  [vv7]
+locks.c:48: a struct with pointers as one value: write its members out, { {...} }, or put it in afterwards  [vv8]
+locks.c:49: the address of something temporary  [ov6]
+locks.c:49: the length of this pointer is not known  [ov1]
+locks.c:49: { } around one value  [ov2]
+locks.c:49: { } around one value  [ov3]
+locks.c:49: { } around one value  [ov4]
+locks.c:49: { } around one value  [ov5]
+locks.i: cp4 is not made in any file given

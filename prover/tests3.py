@@ -388,6 +388,7 @@ R|={'result_changes':m(USE%('ms(9)','8'),'int *ms(int n) OWNED OPT COUNT(n) { n 
 'gives_changes':m('static int a[10]; printf("%d\\n", a[low(9)]);','int low(int k) GIVES(it < k) { k = 1000; return 900; } '),
 'gone_grows':m('','struct gg { int n GROWS; }; '),'gone_fact':m('','struct gg { const int *v COUNT(n); int n; }; FACT(struct gg, v, e, e < n) '),'gone_in':m('','int gi(const int *v COUNT(3), const int *p IN(v)) { return *p + v[0]; } ')}
 if __name__=='__main__':
+    A.tool.ready()
     J=[('good',n,s,w) for n,(s,w) in G.items()]+[('refuse',n,s,0) for n,s in R.items()]+[('stop',n,s,0) for n,s in S.items()]
     J=[j for j in J if not sys.argv[1:] or j[1] in sys.argv[1:]]
     with ProcessPoolExecutor(8,initializer=A.head,initargs=(A.HEAD,)) as ex: X=list(ex.map(A.run,J))

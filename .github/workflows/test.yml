@@ -39,6 +39,8 @@ jobs:
           echo "$RUNNER_TEMP/gcc" >> "$GITHUB_PATH"
       - name: Versions
         run: gcc --version; python --version; echo "::notice title=GCC::$(gcc --version | head -1)"
+      - name: GCC builds crust, crust builds crust, and that one accepts itself
+        run: python tool.py && "$(python tool.py | tail -1)" ../src/crust.c --check | grep -v '^checked'
       - name: Memory rules, part 1
         if: ${{ !cancelled() }}
         run: python ci.py tests.py
@@ -48,9 +50,12 @@ jobs:
       - name: Threads
         if: ${{ !cancelled() }}
         run: python ci.py tests3.py
-      - name: crust in crust reads C as the Python version does
+      - name: The command
         if: ${{ !cancelled() }}
-        run: python ci.py same_read.py 60 ${{ github.run_number }}
+        run: python ci.py tests4.py
+      - name: Programs that are wrong
+        if: ${{ !cancelled() }}
+        run: python ci.py broken.py 60 ${{ github.run_number }}
       - name: Sleeping threads, many times
         if: ${{ !cancelled() }}
         run: python ci.py stress.py 6

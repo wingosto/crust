@@ -45,7 +45,7 @@ struct owner {
 };
 
 /* ---- the C that is written out, with its checks (write.h) */
-struct check { int file, line, kind, i, n, key, name, node; };      /* kind: K_NEEDS and so on. i, n: words. key, name, node: what it is about */
+struct check { int file, line, kind, i, n, key, name, node, fn; };      /* kind: K_NEEDS and so on. i, n: words. key, name, node: what it is about. fn: in which function */
 struct once { int path, name, t; };      /* s->a.b is read once, into s___a___b */
 LIST(checks, struct check)
 LIST(onces, struct once)
@@ -68,6 +68,7 @@ struct reader {
     struct ints odd, skipped;         /* skipped: file, why, file, why... */
     struct map mine, vec;
     int anon, threaded;
+    struct map seen; struct ints trusted;      /* functions that were looked at, and those that are UNSAFE */
     struct map lib, known, used;      /* functions of the C library: their types. used: functions that were called */
     struct ints scope, blocks;        /* name, type, name, type...: the last one counts. blocks: where each block starts */
     struct owner o; struct writer w;

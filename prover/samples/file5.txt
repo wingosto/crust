@@ -1,0 +1,1 @@
+t.c:1: a pointer in p is used, and in the same expression first() may have changed the global that owns what it points into: do that first, in a statement of its own  [uses]

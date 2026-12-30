@@ -1,0 +1,1 @@
+t.c:2: atomic_compare_exchange_n() needs the address of something  [uses]

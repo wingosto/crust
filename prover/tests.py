@@ -1,5 +1,5 @@
 """good: builds and prints this. refuse: must not build. stop: builds, and has to stop with a message when it runs."""
-import re, subprocess, sys, tempfile, time
+import re, subprocess, sys, tempfile, time, tool
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 H=Path(__file__).parent; T0=time.time()
@@ -171,18 +171,19 @@ def head(h): global HEAD; HEAD=h
 PLAIN={'gnu89_undeclared'}                                                   # refused by any C compiler: every other one has to be refused by the rules
 def run(job):
     kind,n,src,want=job
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         q=Path(d)/'t.c'; q.write_text(HEAD+src,encoding='utf-8'); exe=str(Path(d)/'t.exe'); sys.argv=['x']
-        c=subprocess.run([sys.executable,str(H/'crust.py'),str(q),'-o',exe,'-w',*['-std=gnu89'][:n.startswith('gnu89')]],capture_output=True,text=True,encoding='utf-8'); o=c.stdout.strip().splitlines(); last=o[-1] if o else c.stderr[-200:]; built=Path(exe).exists()
-        if 'Traceback' in c.stderr: return False,kind,n,'CRASH '+c.stderr.strip().splitlines()[-1]
+        c=subprocess.run([tool.EXE,str(q),'-o',exe,'-w',*['-std=gnu89'][:n.startswith('gnu89')]],capture_output=True,text=True,encoding='utf-8'); o=c.stdout.strip().splitlines(); last=o[-1] if o else c.stderr[-200:]; built=Path(exe).exists()
+        if c.stderr or c.returncode not in (0,1): return False,kind,n,f'CRASH {c.returncode} '+c.stderr.strip()[:300]
         if kind=='refuse':
             at=re.match(r'ERROR t\.c:(\d+)',o[0]) if o else None; first=HEAD.count('\n')      # an error in the shared part would prove nothing
             return not built and last.startswith('NOT SAFE') and (n in PLAIN or 'the C compiler says' not in c.stdout) and not(at and int(at[1])<=first),kind,n,o[0] if o else ''
         if not built: return False,kind,n,o[0][:200] if o else last
         r=subprocess.run([exe],capture_output=True,text=True,timeout=20,cwd=d,stdin=subprocess.DEVNULL)
         if kind=='good': return r.returncode==0 and r.stdout.strip().replace('\r','')==want,kind,n,f'{r.stdout.strip()!r} {r.stderr.strip()} {last}'
-        return r.returncode!=0 and (r.stderr.startswith('stopped: ') or r.returncode&0xffffffff in (0xC000001D,0xC00000FD) or r.returncode in ((-10,-11) if n=='deep' else (-4,-5))),kind,n,f'{r.returncode} {r.stderr.strip()} {last}'      # or the trap of a bad _Bool or float, or a full stack
+        return r.returncode!=0 and (r.stderr.startswith('stopped: ') or r.returncode&0xffffffff in (0xC000001D,0xC00000FD) or n=='deep' and r.returncode&0xffffffff==0xC0000005 or r.returncode in ((-10,-11) if n=='deep' else (-4,-5))),kind,n,f'{r.returncode} {r.stderr.strip()} {last}'      # or the trap of a bad _Bool or float, or a full stack
 if __name__=='__main__':
+    tool.ready()
     J=[('good',n,s,w) for n,(s,w) in G.items()]+[('refuse',n,s,0) for n,s in R.items()]+[('stop',n,s,0) for n,s in S.items()]
     J=[j for j in J if not sys.argv[1:] or j[1] in sys.argv[1:]]
     with ProcessPoolExecutor(7) as ex: X=list(ex.map(run,J))

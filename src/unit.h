@@ -156,12 +156,12 @@ static int convert(struct reader *r, const struct text *run, struct text *out, s
     if (r->bad) { int why = r->why; ints_add(errors, why); return REFUSED; }
     endless(r);
     if (r->bad) { int why = r->why; ints_add(errors, why); return REFUSED; }
-    struct map near = {0}, asked = {0}, done = {0}; struct ints todo = {0}, new = {0}; struct places l = {0}; int again = 0;
+    struct map near = {0}, done = {0}; struct ints todo = {0}, new = {0}; struct places l = {0}; int again = 0;
     touching(r);
     for (size_t i = 0; i < r->mine.p.n; i++) { int f = short_of(r, r->mine.p.v[i].k); map_set(&near, f, (int)i); }      /* 0: the file itself, the others are headers */
     for (size_t i = 0; i < r->fn.p.n; i++) {
         struct fn f = r->fns.v[r->fn.p.v[i].v];
-        if (f.body && map_has(&near, f.file) && (!map_get(&near, f.file) || !r->t.v[f.tok].sys)) { ints_add(&todo, f.name); map_set(&asked, f.name, 1); }
+        if (f.body && map_has(&near, f.file) && (!map_get(&near, f.file) || !r->t.v[f.tok].sys)) { ints_add(&todo, f.name); map_set(&r->seen, f.name, 1); if (noted(r, f.t, W_K_UNSAFE)) ints_add(&r->trusted, f.name); }
     }
     for (size_t i = 0; i + 1 < r->skipped.n; i += 2) if (map_has(&near, r->skipped.v[i])) note_error(r, errors, r->skipped.v[i + 1], "not read", W_NONE);
     for (size_t i = 0; i < r->odd.n; i++) ints_add(errors, r->odd.v[i]);
@@ -175,7 +175,7 @@ static int convert(struct reader *r, const struct text *run, struct text *out, s
         new.n = 0;
         for (size_t i = 0; i < r->used.p.n; i++) {
             int u = r->used.p.v[i].k, g = u < 0 ? -1 : fn_at(r, u);
-            if (g >= 0 && r->fns.v[g].body && !map_has(&asked, u)) { map_set(&asked, u, 1); ints_add(&new, u); }
+            if (g >= 0 && r->fns.v[g].body && !map_has(&r->seen, u)) { map_set(&r->seen, u, 1); ints_add(&new, u); }
         }
         sort_words(r, &new);
         for (size_t i = 0; i < new.n; i++) ints_add(&todo, new.v[i]);
@@ -188,6 +188,6 @@ static int convert(struct reader *r, const struct text *run, struct text *out, s
         if (r->vec.p.n) vectors(r, &done, errors);
         if (!errors->n) join_up(r, &l, run, out);
     }
-    map_free(near); map_free(asked); map_free(done); free(todo.v); free(new.v); free(l.v);
+    map_free(near); map_free(done); free(todo.v); free(new.v); free(l.v);
     return again ? AGAIN : errors->n ? REFUSED : WRITTEN;
 }

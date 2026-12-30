@@ -3,3 +3,5 @@ prover/holes/
 *.exe
 *.o
 *.obj
+/crust
+/crust.new

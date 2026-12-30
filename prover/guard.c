@@ -46,5 +46,6 @@ __attribute__((constructor)) static void watch(void) {
     struct sigaction a; memset(&a, 0, sizeof a); a.sa_sigaction = fault; a.sa_flags = SA_SIGINFO | SA_ONSTACK; sigaction(SIGSEGV, &a, 0); sigaction(SIGBUS, &a, 0);
 }
 #else
-void guard_thread(void) {}
+void guard_thread(void) { static __thread int done; ULONG n = 1 << 16; if (!done) SetThreadStackGuarantee(&n); done = 1; }      /* room to say that the stack is full, which takes more on new processors */
+__attribute__((constructor)) static void watch(void) { guard_thread(); }
 #endif
