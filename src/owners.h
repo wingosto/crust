@@ -728,16 +728,16 @@ static void consume(struct reader *r, int e, struct state *st, const char *how T
 }
 
 /* ---- structs with pointers, by value */
-struct leaf { int t, e; };      /* the type of a member, and what goes in */
+struct leaf { int t, e, p, at; };      /* the type of a member, and what goes in. p: the member itself, at: the struct or array it is in */
 LIST(leafs, struct leaf)
-static void leaves(struct reader *r, int t, struct node v, struct leafs *out);
-static void one_leaf(struct reader *r, int t, int x, struct leafs *out)
+static void leaves(struct reader *r, int t, struct node v, int at, struct leafs *out, struct ints *tags OPT);
+static void one_leaf(struct reader *r, int t, int x, int p, int at, struct leafs *out, struct ints *tags OPT)
 {
     if (r->bad) return;
-    int k = real_kind(r, t); struct leaf l = {t, x}; struct node n = nd(r, x);
+    int k = real_kind(r, t); struct leaf l = {t, x, p, at}; struct node n = nd(r, x);
     if (n.k == E_INIT) {
         if (k == Y_PTR || k == Y_INT || k == Y_FUNC) { no(r, "{ } around one value"); return; }
-        if (holds(r, t, H_RAW)) leaves(r, t, n, out);
+        if (holds(r, t, H_RAW)) leaves(r, t, n, p, out, tags);
     } else if (k == Y_FUNC) match(r, t, x);
     else if (k == Y_PTR) leafs_add(out, l);
     else if (holds(r, t, H_RAW)) {
@@ -748,13 +748,13 @@ static void one_leaf(struct reader *r, int t, int x, struct leafs *out)
         leafs_add(out, l);
     } else match(r, t, x);
 }
-static void leaves(struct reader *r, int t, struct node v, struct leafs *out)      /* every pointer in an initializer, and every struct with pointers */
+static void leaves(struct reader *r, int t, struct node v, int at, struct leafs *out, struct ints *tags)      /* every pointer in an initializer, and every struct with pointers. tags: members of unions that are set */
 {
     int q = real(r, t), i = 0; struct type y = ty(r, q);
     if (r->bad) return;
     if (v.n == 1) { struct node x = nd(r, r->kids.v[v.at]), z = nd(r, x.a); if (!x.n && z.k == E_NUM && z.s == W_ZERO) v.n = 0; }
     if (y.k == Y_ARR) {
-        for (i = 0; i < v.n && !r->bad; i++) { struct node x = nd(r, r->kids.v[v.at + i]); if (x.n) { no(r, "a name in an array"); return; } one_leaf(r, y.to, x.a, out); }
+        for (i = 0; i < v.n && !r->bad; i++) { struct node x = nd(r, r->kids.v[v.at + i]); if (x.n) { no(r, "a name in an array"); return; } int k = number(r, i), p = pairs_of(r, E_AT, 0, at, k); one_leaf(r, y.to, x.a, p, at, out, tags); }
         return;
     }
     if (y.k == Y_UNION && inside_of(r, y.text).n && v.n > 1) { no(r, "two members of a union"); return; }
@@ -764,7 +764,9 @@ static void leaves(struct reader *r, int t, struct node v, struct leafs *out)   
         if (x.n) { int d = r->kids.v[x.at]; for (i = 0; i * 2 < m.n && r->kids.v[m.at + i * 2] != d;) i++; if (i * 2 >= m.n) { no_name(r, "no member ", d); return; } }
         if (x.n > 1) { no(r, ".a.b = in an initializer"); return; }
         if (i * 2 >= m.n) { no(r, "too many values"); return; }
-        one_leaf(r, r->kids.v[m.at + i * 2 + 1], x.a, out);
+        int p = pairs_of(r, E_MEM, r->kids.v[m.at + i * 2], at, 0);
+        if (y.k == Y_UNION && tags) ints_add(tags, p);
+        one_leaf(r, r->kids.v[m.at + i * 2 + 1], x.a, p, at, out, tags);
         i++;
     }
 }
@@ -781,7 +783,7 @@ static int source(struct reader *r, int e, struct state *st, int all);
 static int value_of_list(struct reader *r, struct node x, struct state *st)
 {
     struct leafs ls = {0}; struct ints moved = {0}, sc = {0}; struct parts log = {0}; struct map was = map_copy(&st->into); struct args a = {0}; struct ints ended = {0}; int need = 0;
-    leaves(r, x.t, x, &ls);
+    leaves(r, x.t, x, 0, &ls, 0);
     for (size_t i = 0; i < ls.n && !r->bad; i++) {
         struct leaf l = ls.v[i];
         if (real_kind(r, l.t) == Y_STRUCT || null(r, l.e)) continue;

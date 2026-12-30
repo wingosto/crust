@@ -526,7 +526,7 @@ class Unit:
             if RUN and words[0] == '_Atomic' and len(words) > 2 and all(w in BASE or w in self.typedefs and self.real(self.typedefs[w]).kind == 'int' for w in words[1:-1]): self.typedefs[words[-1]] = T('int', text=' '.join(words[1:-1]) if words[1] in BASE else self.real(self.typedefs[words[1]]).text, notes={'atomic': 1}); self.threaded = self.threaded
             elif all(w in BASE for w in words[:-1]): self.typedefs[words[-1]] = T('int', text=' '.join(words[:-1]))
             elif len(words) == 2 and words[0] in self.typedefs: self.typedefs[words[1]] = self.typedefs[words[0]]
-            elif ids: self.typedefs.setdefault(ids[-1], T('union', text='system type' + (' ' + ids[-1] if RUN else '')))
+            elif ids and ids[-1] not in BASE: self.typedefs.setdefault(ids[-1], T('union', text='system type' + (' ' + ids[-1] if RUN else '')))
         self.take(';')
 
     # ---- what an expression does
@@ -860,8 +860,9 @@ class Unit:
             if z[0] == 'mem' and 'grows' in self.typ(z).notes: self.hard.add(self.fn['name'])
             if z[0] == 'mem' and 'stays' in self.typ(z).notes: self.no(f'changes {z[2]}, which STAYS')
             z = self.strip(z[1])
-        if RUN and self.guard(x):
-            q = self.guard(x); old, self.inside = getattr(self, 'inside', False), True
+        q = RUN and self.guard(x)
+        if q:
+            old, self.inside = getattr(self, 'inside', False), True
             try: return f'(*({{ {q} &{self.lv1(x)}; }}))'
             finally: self.inside = old
         return self.lv1(x)
@@ -1159,7 +1160,7 @@ class Unit:
                 self.apart(e[2], e[3]); return f'(({g(e[2])}) + {self.ck(g(e[3]), self.length(e[2]), True, ("add", e))})'
             if RUN and (self.isfunc(e[2]) or self.isfunc(e[3])) and e[1] not in ('==', '!=', '&&', '||'): self.no('arithmetic on a function')
             if RUN and e[1] == '-' and self.isptr(e[2]) != self.isptr(e[3]) and self.isptr(e[3]): self.no('arithmetic on a pointer')
-            if e[1] in ('/', '%', '<<', '>>') and not (RUN and e[1] in '/%' and (self.floats(e[2]) or self.floats(e[3]))) and not getattr(self, 'bare', False) and not self.constant(e[3]):
+            if e[1] in ('/', '%', '<<', '>>') and not (RUN and e[1] in '/%' and (self.floats(e[2]) or self.floats(e[3]))) and not getattr(self, 'bare', False) and not self.constant(e[3], 1 << 64 if e[1] in '/%' else 31):
                 if RUN and not self.pure(e[3]):
                     c = 'd_ != 0' if e[1] in '/%' else f'(unsigned long long)d_ < 8 * sizeof(+({self.plain(e[2]) if self.pure(e[2]) else "0"}))'
                     return f'({{ __auto_type d_ = {g(e[3])}; {self.need(c, "div", e)}; {g(e[2])} {e[1]} d_; }})'
@@ -1234,17 +1235,17 @@ class Unit:
                 x = self.strip(a); how = 'yes'
                 if x[0] == 'un' and x[1] == '&':          # &s.cap together with s.ptr, which it goes with
                     dep, base = self.is_count(x[2]), self.strip(self.strip(x[2]))
-                    if dep and all(any(self.strip(b) == ('mem', base[1], d) and 'owned' in q.notes for (_, q), b in zip(f.params, args)) for d in dep): how = 'with'
-                if self.real(self.typ(a)).to.const and not t.to.const and 'owned' not in t.notes: self.no(f'const memory for {n}, which may be written')
+                    if dep and all(any(norm(b) == norm(('mem', base[1], d)) and 'owned' in q.notes for (_, q), b in zip(f.params, args)) for d in dep): how = 'with'
+                if self.real(self.typ(a)).to.const and not self.real(t).to.const and 'owned' not in t.notes: self.no(f'const memory for {n}, which may be written')
                 if any(f is self.KNOWN[z] for z in ('memset', 'memcpy', 'memmove')) and self.real(t).to.const is False and self.holds(self.real(self.typ(a)).to, 'raw' if RUN else 'ptr'): self.no('memset over pointers')
                 if 'text' in t.notes:
                     if not self.size1(self.real(self.typ(a)).to): self.no('text that is not char')
                     if self.real(self.typ(a)).to.const and not self.real(t).to.const: self.no(f'const memory for {n}, which may be written')
-                    self.checks += 1; self.log[self.checks] = (*self.where, self.fn['name'], 'needs', f'{g(a)} has a zero at its end', '', self.key('str', (n, e)))
-                    q = f'STR_({g(a)}, {self.length(a)}, {self.checks})'
-                    if 'opt' in t.notes: q = f'({g(a)} ? {q} : 0)'
+                    p, long = g(a), self.length(a); self.checks += 1; k = self.checks; self.log[k] = (*self.where, self.fn['name'], 'needs', f'{p} has a zero at its end', '', self.key('str', (n, e)))      # its own number: p has checks too
+                    q = f'STR_({p}, {long}, {k})'
+                    if 'opt' in t.notes: q = f'({p} ? {q} : 0)'
                     out.append(q if self.real(t).to.const else f'({self.show(T("ptr", self.real(t).to))}){q}')
-                    if name == 'snprintf': pre.append(self.need(f'(__UINTPTR_TYPE__)({g(a)}) >= (__UINTPTR_TYPE__)({g(args[0])}) + ({g(args[1])}) || (__UINTPTR_TYPE__)({g(a)}) + {self.length(a)} <= (__UINTPTR_TYPE__)({g(args[0])})', 'over', (n, e)))
+                    if name == 'snprintf': pre.append(self.need(f'(__UINTPTR_TYPE__)({p}) >= (__UINTPTR_TYPE__)({g(args[0])}) + ({g(args[1])}) || (__UINTPTR_TYPE__)({p}) + {long} <= (__UINTPTR_TYPE__)({g(args[0])})', 'over', (n, e)))
                     if 'count' not in t.notes: continue
                     out.pop()
                 out.append(g(a, how))
@@ -1307,16 +1308,18 @@ class Unit:
     def lasting(self, t, v):
         t = self.real(t); q = t
         while q.kind == 'arr': q = self.real(q.to) if self.real(q.to).kind == 'arr' else q.to; 
-        if t.kind == 'arr' and q.kind == 'ptr' and not q.notes and self.size1(q.to) and v[0] == 'init' and all(self.static_text(x) for _, _, _, x in self.leaves(t, v[1], ('id', 'v_'))): q.notes = {'text': 1}      # a table of "..."
+        if t.kind == 'arr' and q.kind == 'ptr' and not q.notes and self.size1(q.to) and v[0] == 'init' and all(self.static_text(x) for _, _, _, x in list(self.leaves(t, v[1], ('id', 'v_')))): q.notes = {'text': 1}      # a table of "..."
         if v[0] != 'init':
             if t.kind == 'ptr' and not ('text' in t.notes and self.static_text(v)):
                 x = self.strip(v); b = self.strip(x[2]) if x[:2] == ('un', '&') else x
                 while b[0] in ('at', 'mem') and self.real(self.typ(b[1])).kind != 'ptr': b = self.strip(b[1])
                 if not (self.null(v) or x[0] == 'str' or b[0] == 'id' and b[1] in self.globals and (self.real(self.globals[b[1]]).kind != 'ptr')): self.no('a global that points to something that may end')
             return
-        for _, q, _, x in self.leaves(t, v[1], ('id', 'v_')):
+        for _, q, _, x in list(self.leaves(t, v[1], ('id', 'v_'))):
             if self.real(q).kind == 'ptr': self.lasting(q, x)
-    def constant(self, e): e = self.strip(e); return e[0] in ('num', 'sizeT', 'sizeE') and e != ('num', '0') or (e[0] == 'bin' and self.constant(e[2]) and self.constant(e[3]) and e[1] == '*')
+    def constant(self, e, most):
+        """A written number that is no 0, and not above most. What else is constant GCC sees by itself, and drops the check."""
+        e = self.strip(e); v = self.fold(e) if e[0] == 'num' else None; return v is not None and 0 < v <= most
     def shrinks(self, t): t = self.real(t); return t.kind == 'struct' and any({'grows', 'stays'} & set(q.notes) or self.shrinks(q) for q in self.structs.get(t.text, {}).values())
     def thread(self, name, e):
         args = e[2]
@@ -1362,6 +1365,7 @@ class Unit:
     def plainset(self, x):
         t = self.real(self.typ(x))
         if t.kind in ('ptr', 'arr'): self.no('steps a pointer')
+        if t.kind == 'func': self.no('arithmetic on a function')
         if RUN and self.real(self.typ(x)).kind == 'int' and self.tag_of(x): self.no(f'{x[2]} says what is in {self.tag_of(x)}: they can only change together, in one assignment of the struct')
         if self.is_count(x): self.no(f'{x[2]} is the length of {self.is_count(x)[0]}: they can only change together, in one assignment of the struct')
     def ginit(self, v): return '{' + ', '.join(''.join('.' + d for d in ds) + (' = ' if ds else '') + (self.ginit(x[1]) if x[0] == 'init' else self.g(x)) for ds, x in v) + '}'

@@ -538,8 +538,9 @@ static void match(struct reader *r, int t, int e)      /* a function goes only w
 /* ---- what an expression does */
 static int lively(struct reader *r, int e)      /* another number each time it is read */
 {
-    int i = r->i, t = typ(r, e);
-    if (r->bad) { r->bad = 0; r->dead = 0; r->i = i; return 0; }
+    if (r->bad) return 0;
+    int i = r->i; size_t n = r->tmp.n; int t = typ(r, e);
+    if (r->bad) { r->bad = 0; r->dead = 0; r->i = i; r->tmp.n = n; return 0; }
     return real_kind(r, t) == Y_INT && noted_any(r, t, W_ATOM);
 }
 static int pure(struct reader *r, int e)
@@ -583,9 +584,9 @@ static void names(struct reader *r, int e, struct map *out)      /* the names it
     if (n.k == E_ID || n.k == E_MEM) map_set(out, n.s, 1);
     for (int i = 0, k; (k = kid(r, e, i)) >= 0; i++) names(r, k, out);
     if (n.k == E_AT) { struct node x = n; while (x.k == E_AT) x = snd(r, x.a); map_set(out, elem_name(r, x, 1), 1); }
-    if (n.k == E_ID || n.k == E_MEM) {
-        int i = r->i, t = typ(r, e);
-        if (r->bad) { if (!r->dead) { r->bad = 0; r->i = i; } return; }
+    if (!r->bad && (n.k == E_ID || n.k == E_MEM)) {
+        int i = r->i; size_t from = r->tmp.n; int t = typ(r, e);
+        if (r->bad) { if (!r->dead) { r->bad = 0; r->i = i; r->tmp.n = from; } return; }
         int c = with_type(r, t, W_COUNT);
         if (c > 0 && n.k == E_MEM) names_only(r, c, out);
     }

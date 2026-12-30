@@ -629,7 +629,7 @@ static void system_(struct reader *r)      /* skips one thing of a system header
             map_set(&r->typedefs, last, with_note(r, plain(r, Y_INT, text), W_ATOM, 0));
         } else if (base) map_set(&r->typedefs, last, plain(r, Y_INT, name_of(&r->names, &t)));
         else if (w.n == 2 && map_has(&r->typedefs, w.v[0])) map_set(&r->typedefs, last, map_get(&r->typedefs, w.v[0]));
-        else if (id && !map_has(&r->typedefs, id)) { t.n = 0; put(&t, "system type "); put(&t, word(&r->names, id)); map_set(&r->typedefs, id, plain(r, Y_UNION, name_of(&r->names, &t))); }
+        else if (id && !(flags_of(id) & BASE) && !map_has(&r->typedefs, id)) { t.n = 0; put(&t, "system type "); put(&t, word(&r->names, id)); map_set(&r->typedefs, id, plain(r, Y_UNION, name_of(&r->names, &t))); }
         free(w.v); free(t.v);
     }
     want(r, W_SEMI);
@@ -776,10 +776,10 @@ static void words_first(struct reader *r)      /* gives the words that the tool 
     WORDS(X)
 #undef X
 }
-static void owners_free(struct owner o);
+static void owners_free(struct owner o); static void writer_free(struct writer w);
 static void reader_free(struct reader r)      /* after owners_clear */
 {
-    owners_free(r.o);
+    owners_free(r.o); writer_free(r.w);
     names_free(r.names); free(r.text.v); free(r.t.v); free(r.nodes.v); free(r.types.v); free(r.kids.v); free(r.tmp.v); free(r.msg.v);
     map_free(r.typedefs); map_free(r.structs); map_free(r.fn); map_free(r.consts); map_free(r.globals); map_free(r.enums); map_free(r.enumt); map_free(r.inside); map_free(r.outside);
     map_free(r.mine_static); map_free(r.hasinit); map_free(r.values); map_free(r.mine); map_free(r.vec);

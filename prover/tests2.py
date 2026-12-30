@@ -322,6 +322,7 @@ R={
 'func_type':m('int (*f)(int) = pt; return f(5);','int pt(int *p) { return *p; }'),
 'func_notes':m('int (*f)(const int *v) = far; int a[1] = {0}; return f(a);','int far(const int *v COUNT(100)) { return v[99]; }'),
 'func_own':m('void (*f)(int *) = fr; int a = 0; f(&a);','void fr(int *p OWNED) { free(p); }'),
+'func_inc':m('int (*f)(int) = one; f++; return f(1);'),
 'func_int':m('int (*f)(int) = (int (*)(int))5; return f(1);'),
 'func_from_int':m('size_t x = 5; int (*f)(int) = x; return f(1);'),
 'func_data':m('int a[4] = {0}; int (*f)(int) = (void *)a; return f(1);'),

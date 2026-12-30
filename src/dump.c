@@ -3,6 +3,7 @@
 #include "parse.h"
 #include "types.h"
 #include "owners.h"
+#include "write.h"
 static void show_node(const struct reader *r, int e); static void show_type(const struct reader *r, int t);
 static void show_word(const struct reader *r, int id) { fputs(say(r, id), stdout); }
 static void show_list(const struct reader *r, struct node n) { putchar('['); for (int i = 0; i < n.n; i++) { if (i) putchar(' '); show_node(r, r->kids.v[n.at + i]); } putchar(']'); }
@@ -196,19 +197,44 @@ static void show_owners(struct reader *r, int after)
     m = map_copy(&r->o.loose); printf("loose"); show_sorted(r, m);
     m = map_copy(&r->o.borrows); printf("borrows"); show_sorted(r, m);
 }
+/* ---- each function as it is written out, and what was asked on the way */
+static int has_word(const struct reader *r, struct fn f, int w) { for (int i = f.brace; r->t.v[i].at < f.end && r->t.v[i].k != T_END; i++) if (r->t.v[i].v == w) return 1; return 0; }
+static void show_code(struct reader *r, int after)
+{
+    if (r->bad) { printf("REFUSED "); show_word(r, r->why); putchar('\n'); return; }
+    touching(r);
+    for (size_t i = 0; i < r->fns.n; i++) {
+        struct fn f = r->fns.v[i];
+        if (!f.body || r->t.v[f.brace].sys || r->t.v[f.tok].line <= after || has_word(r, f, W_PARALLEL)) continue;
+        r->bad = 0; r->dead = 0; r->deep = 0; r->tmp.n = 0; r->i = f.brace;
+        printf("code "); show_word(r, f.name); putchar('\n');
+        size_t from = r->w.log.n; int s = body_code(r, (int)i);
+        if (failed(r, f.brace)) continue;
+        begin_fn(r, (int)i);
+        s = function_code(r, (int)i);
+        if (!r->bad) owners(r, (int)i);
+        if (!failed(r, f.brace)) show_word(r, s);
+        for (size_t k = from; k < r->w.log.n; k++) { struct check c = r->w.log.v[k]; printf("? %d ", (int)k + 1); show_word(r, c.file); printf(":%d %d ", c.line, c.kind); show_word(r, c.i); printf(" | "); show_word(r, c.n); printf(" | "); show_word(r, c.key); putchar(' '); show_word(r, c.name); putchar(' '); show_node(r, c.node); putchar('\n'); }
+    }
+    for (size_t i = 0; i < r->w.starts.n; i++) { printf("start "); show_word(r, r->w.starts.v[i]); putchar('\n'); }
+    printf("ours"); for (size_t i = 0; i < r->w.ours.n; i++) printf(" %d", r->w.ours.v[i]);
+    struct map a = map_copy(&r->w.hard), b = map_copy(&r->w.regrown), c = map_copy(&r->used);
+    printf("\nhard"); show_sorted(r, a); printf("regrown"); show_sorted(r, b); printf("used"); show_sorted(r, c);
+}
 int main(int argc, char **argv)
 {
     int types = 0, after = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-t")) { types = 1; continue; }
         if (!strcmp(argv[i], "-o")) { types = 2; continue; }
+        if (!strcmp(argv[i], "-w")) { types = 3; continue; }
         if (!strcmp(argv[i], "-after") && i + 1 < argc) { after = atoi(argv[i + 1]); i++; continue; }
         struct reader r = {0}; struct text x = {0};
         if (!read_file(&x, argv[i])) { printf("cannot read %s\n", argv[i]); free(x.v); return 1; }
         begin(&r);
         put_n(&r.text, x.v, x.n);
         split(&r, &x); promises(&r); top(&r);
-        if (types == 2) show_owners(&r, after); else if (types) show_types_of(&r, after); else show(&r, after);
+        if (types == 3) show_code(&r, after); else if (types == 2) show_owners(&r, after); else if (types) show_types_of(&r, after); else show(&r, after);
         printf("=====\n");
         free(x.v); owners_clear(&r); reader_free(r);
     }

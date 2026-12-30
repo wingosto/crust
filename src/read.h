@@ -45,6 +45,18 @@ struct owner {
     struct ints vis; struct states brk, cont; size_t brk0, cont0; struct jumps jumps, entries; struct ends ends;
     int fn, w, trace;                 /* the function, the statement */
 };
+
+/* ---- the C that is written out, with its checks (write.h) */
+struct check { int file, line, kind, i, n, key, name, node; };      /* kind: K_NEEDS and so on. i, n: words. key, name, node: what the prover is asked about it */
+struct once { int path, name, t, known; };      /* s->a.b is read once, into s___a___b */
+LIST(checks, struct check)
+LIST(onces, struct once)
+struct writer {
+    struct checks log; struct onces cache;
+    struct map steady, single, tables, copy, own, from, temps, moved, hard, regrown;      /* own, from: the struct and the member that a variable points into. temps: the call that a temporary comes from */
+    struct ints ours, starts, asked;  /* asked: the questions before a loop without checks */
+    int on, stable, bare, inside, regrows, loop, h, file, line, fixed;      /* loop: its variable, while the copy without checks is written */
+};
 struct reader {
     struct names names;
     struct text text;                 /* what is read; restrict is wiped out of it */
@@ -59,7 +71,7 @@ struct reader {
     int anon, threaded;
     struct map lib, known, used;      /* functions of the C library: their types. used: functions that were called */
     struct ints scope, blocks;        /* name, type, name, type...: the last one counts. blocks: where each block starts */
-    struct owner o;
+    struct owner o; struct writer w;
     int t_int, t_size, t_diff, t_long2, t_void, t_star;      /* types that are often needed */
 };
 static const char *say(const struct reader *r, int id) FROM(r) TEXT { return word(&r->names, id); }

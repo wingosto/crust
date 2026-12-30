@@ -102,7 +102,7 @@ def compile_(job):
         z = [f'#define fail_{k}() ((void)0)' if k in f['proved'] else f'#define fail_{k}() crust_stop("{message(v)}")' if kind == 'run' else f'#define fail_{k}() ({{ extern __attribute__((noreturn, cold, error("unproved"))) void left_{k}(void); left_{k}(); }})' for k, v in f['log'].items()]
         q = Path(f'{stem}.{kind}.c'); q.write_text('#define CRUST\ntypedef __SIZE_TYPE__ size_t;\nvoid *calloc(__SIZE_TYPE__, __SIZE_TYPE__);\n' + STOP + '\n'.join(z) + '\n' + f['text'], encoding='utf-8', newline='\n'); return str(q)
     r = gcc(['-c', *(x for x in flags if x[:2] not in ('-w', '-W')), *SAFE, *STRICT, '-Werror=format', '-Wno-format-truncation', '-Wno-format-overflow', '-Wno-format-zero-length', '-Wno-format-extra-args', '-fmax-errors=0', source('list'), '-o', f'{stem}.l.o']); left = {int(x) for x in re.findall(r"call to '?.?left_(\d+)", r.stderr)}
-    real = [l for l in r.stderr.splitlines() if re.search(r'error: ', l) and not re.search(r"call to '?.?left_\d+", l)]
+    real = [l for l in r.stderr.splitlines() if re.search(r'error: ', l) and not re.match(r'\s*\d*\s*\|', l) and not re.search(r"call to '?.?left_\d+", l)]
     if real or r.returncode and not left: return None, left, '\n'.join(real)[:3000] or r.stderr[-3000:]
     if not make: return None, left, ''
     r = gcc(['-c', *flags, *SAFE, source('run'), '-o', f'{stem}.o']); return (f'{stem}.o' if not r.returncode else None), left, r.stderr[-3000:] if r.returncode else ''
