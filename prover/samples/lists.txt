@@ -1,0 +1,3 @@
+lists.c:5: a pointer in the list of a local array, to something that may end: start with {0}, and put each struct in afterwards  [local]
+lists.c:6: a pointer in the list of a local array, to something that may end: start with {0}, and put each struct in afterwards  [deep]
+lists.c:7: a pointer in the list of a local array, to something that may end: only globals and "..." can be in there  [plain]

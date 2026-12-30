@@ -803,8 +803,9 @@ static int fits(struct reader *r, int t, struct node v, int at)      /* the chec
     return r->bad ? 0 : join(r, from, " ");
 }
 
-/* ---- globals with pointers, all of them to things that are always there. Checked before main() starts. */
-static void lasting(struct reader *r, int t, int e)
+/* ---- globals with pointers, all of them to things that are always there. Checked before main() starts. The list of a local array with pointers too */
+enum { FOREVER, LOCAL_LIST, LOCAL_STRUCTS };      /* whose list it is: a global or static, a local array, a local array of structs. Only for what is said */
+static void lasting(struct reader *r, int t, int e, int whose)
 {
     struct node v = nd(r, e); struct leafs ls = {0}; int q = real(r, t), k = ty(r, q).k;
     if (v.k != E_INIT) {
@@ -813,7 +814,9 @@ static void lasting(struct reader *r, int t, int e)
         struct node x = snd(r, e), b = x.k == E_UN && x.s == W_AND ? snd(r, x.a) : x;
         while (!r->bad && (b.k == E_AT || b.k == E_MEM) && kind_at(r, b.a) != Y_PTR) b = snd(r, b.a);
         if (r->bad || null(r, e) || x.k == E_STR || b.k == E_ID && map_has(&r->globals, b.s) && real_kind(r, map_get(&r->globals, b.s)) != Y_PTR) return;
-        no(r, "a global that points to something that may end");
+        if (whose == FOREVER) no(r, "a global or static that points to something that may end");
+        else if (whose == LOCAL_LIST) no(r, "a pointer in the list of a local array, to something that may end: only globals and \"...\" can be in there");
+        else no(r, "a pointer in the list of a local array, to something that may end: start with {0}, and put each struct in afterwards");
         return;
     }
     if (!deeper(r)) { r->deep--; return; }
@@ -827,7 +830,7 @@ static void lasting(struct reader *r, int t, int e)
         ls.n = 0;
     }
     leaves(r, t, v, at, &ls, 0);
-    for (size_t i = 0; i < ls.n && !r->bad; i++) lasting(r, ls.v[i].t, ls.v[i].e);
+    for (size_t i = 0; i < ls.n && !r->bad; i++) lasting(r, ls.v[i].t, ls.v[i].e, whose == LOCAL_LIST && y.k == Y_STRUCT ? LOCAL_STRUCTS : whose);
     free(ls.v);
     r->deep--;
 }
@@ -848,7 +851,7 @@ static int tabled(struct reader *r, int name)
     struct ints scope = TAKE(r->scope), blocks = TAKE(r->blocks);
     scope_open(r);
     if (v < 0) v = zero_list(r);
-    lasting(r, t, v);
+    lasting(r, t, v, FOREVER);
     if (!r->bad) {
         map_set(&r->w.tables, name, 1);
         struct node n = nd(r, v);
@@ -1416,7 +1419,7 @@ static int var_code(struct reader *r, struct node v)
     if (r->bad) return 0;
     if ((fixed || y.k == Y_ARR) && holds(r, rt, H_PTR) && (fixed || init && !is_literal_zero(r, init))) {
         if (y.k == Y_PTR) no(r, "a static pointer");
-        if (!r->bad) lasting(r, t, init ? init : make(r, (struct node){.k = E_INIT}));
+        if (!r->bad) lasting(r, t, init ? init : make(r, (struct node){.k = E_INIT}), fixed ? FOREVER : LOCAL_LIST);
         if (scope_get(r, name)) wrong(r, "", name, " hides another variable", 0, "");
         if (tool_name(r, name)) no(r, "a name that the tool uses itself");
         if (r->bad) return 0;
