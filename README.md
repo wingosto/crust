@@ -7,7 +7,7 @@ You write normal C and add a few notes, such as `OWNED` or `COUNT(n)`. `crust` t
 - **When compiling** it follows who owns memory, who borrows it, and for how long. Use after free, double free, dangling pointers and data races are errors, and nothing is built.
 - **When running,** an index, a NULL or a length that could not be proved gets a check. If one fails, the program stops with a message. It never goes on with bad memory.
 
-The notes are macros that expand to nothing, so any C compiler can still build the program.
+The notes are macros that expand to nothing in a normal build, so GCC and Clang can still build the program without `crust`. It then has no checks, and memory from `malloc` does not start as zero.
 
 ```c
 #include "notes.h"
@@ -24,7 +24,7 @@ There are threads too: `parallel`, `mutex`, `GUARDED`, `condition`. All rules ar
 
 ## Use
 
-You need GCC in `PATH`, on a 64-bit system. Nothing else. Build `crust` once, in this folder:
+You need GCC in `PATH`, on a 64-bit system. Nothing else. It is tested with GCC 13, 15 and 16. Build `crust` once, in this folder:
 
 ```
 gcc -O2 -w -pthread -Iinclude src/crust.c -o crust          Linux, macOS
@@ -35,11 +35,19 @@ gcc -O2 -w -Iinclude src/crust.c -o crust.exe               Windows
 
 ```
 ./crust program.c -o program            Linux, macOS
-crust program.c -o program.exe          Windows
+.\crust program.c -o program.exe        Windows
+```
+
+The rest is the same everywhere:
+
+```
 crust a.c b.c -o program -O2 -lm        several files, GCC's flags and libraries
+crust a.c -c -o a.o                     one file of a program that is built in another way
 crust program.c --check                 only say what is wrong, and which checks stay
 crust program.c --emit -o safe.c        the C with its checks, as GCC gets it
 ```
+
+Without a `-O` flag it builds with `-O3`. Flags that could change what the code means, such as `-Ofast`, are refused.
 
 On macOS `gcc` is really Clang, which does not work here. Run `brew install gcc`, and put a link called `gcc` to it first in `PATH`.
 
@@ -56,14 +64,14 @@ python tests4.py                        the command: several files, flags
 python broken.py 60 1                   programs that are wrong: the right errors, and never a crash
 python stress.py                        sleeping threads, many times
 python attack.py 60 1                   breaks programs at random; what still builds may never touch wrong memory (Windows, Linux)
-python attack_results.py 60 1           the same for what functions promise of their results
+python attack_results.py 60 1           the same for what functions promise of their results (Windows, Linux)
+python attack_threads.py 60 1           the same for threads, with a race detector (Windows, Linux)
 python attack_loops.py 60 1             random loops: with and without checks they have to do the same
-python attack_threads.py 60 1           the same for threads, with a race detector
 python weaken_threads.py                turns rules off one by one: the tests have to notice
 python programs/bench.py                speed against plain C, and Rust if it is installed
 ```
 
-GitHub runs them on Windows, Linux (x86-64 and ARM) and macOS (ARM) after every push.
+GitHub runs them on Windows, Linux (x86-64 and ARM) and macOS (ARM) after every push. Not there: `attack_loops.py` and `weaken_threads.py`, and on macOS the attacks.
 
 ## How it is made
 
@@ -77,6 +85,7 @@ GitHub runs them on Windows, Linux (x86-64 and ARM) and macOS (ARM) after every 
 | `facts.h`, `crust.c` | whether several files agree; the command |
 
 There is no solver: what cannot be shown with simple rules is checked when the program runs, or refused.
+
 ## What it does not promise
 
 `crust` is new. It is tested, not proved, and holes were found and closed along the way, so there may be more.

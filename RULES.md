@@ -1,16 +1,18 @@
 # Safe C: the rules
 
-Normal C plus notes. Notes are macros from `notes.h` that expand to nothing, so any C compiler still builds the program.
+Normal C plus notes. Notes are macros from `notes.h` that expand to nothing in a normal build, so GCC and Clang still build the program without
+`crust`: then without checks, and without rule 8.
 
     crust program.c -o program.exe        build it safely (several .c files are fine)
     crust program.c --check               only say what is wrong, and which checks stay
     crust one.c -c -o one.o               one file of a program that is built in another way
+    crust program.c --emit -o safe.c      the C with its checks, as GCC gets it
 
 It works as in Rust:
 
 - **When compiling:** who owns memory, who borrows it, and for how long. Breaking these is an error, and nothing is built.
 - **When running:** an index, a NULL or a length that the compiler cannot prove gets a check. If it fails, the program stops
-  and says `stopped: file.c:17: index out of bounds`. It never goes on with bad memory.
+  and says where and why, such as `stopped: file.c:17: index out of bounds, or a null pointer [main]`. It never goes on with bad memory.
 
 ## The notes
 
@@ -28,10 +30,11 @@ It works as in Rust:
 | `GIVES(c)` | function | What is true of the result, called `it`. |
 | `ATMOST(n)` | member | Never more than `n`. |
 | `WHEN(c)` | union member | May only be used while `c` is true. What `c` looks at changes only together with the whole struct. |
+| `STAYS` | pointer member | Is set once, when the struct is made. After that neither the pointer nor, through it, what it points to can be changed. |
 | `UNSAFE` | function | Not checked, trusted, and always listed. Like `unsafe` in Rust. |
 
 `BELOW(n)` is short for `WITH(x < n)`. `GROWS`, `FACT`, `EACH` and some others needed a slow solver, which `crust` no longer
-has: using one is an error that says so.
+has: using one is an error that says so. `ENDS` is left over too: a function with it cannot be called.
 
 `COUNT` and `GIVES` on a function are checked where it returns, and the caller goes by them. So they cannot use a parameter
 that the function changes. An argument that the call itself may change is read once, before the call.
@@ -178,7 +181,8 @@ push(&l, 5);
 
 `pthread_create` and `CreateThread` (use `parallel()`), `goto` backwards, arrays of pointers that change, borrowed pointers in globals, arrays whose size is not
 constant, structs with a flexible array at the end, unions without `WHEN`, `qsort` and other functions that take `void *`,
-a struct with pointers as one value in the list of an array or a global (`struct s a[1] = {b};`: write its members out, or use `a[0] = b;`),
+a borrowed pointer to something that may end in the list of an array (`struct s a[1] = {{&x}};`: start with `{0}`, then `a[0] = (struct s){&x};`),
+a whole struct with pointers as one value in the list of an array or a global (`struct s a[1] = {b};`: use `a[0] = b;`),
 functions with `...` of your own, `setjmp`, assembly, and structures with two owners (a doubly linked list, a graph with
 pointers: use indexes, as in Rust). There is no `Rc`, and no generics: that stays C.
 
