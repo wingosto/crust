@@ -4,7 +4,8 @@ enum kind_of_fact {
     F_HAS, F_NEED,                            /* a function that is made here, or used and not made here. a: its notes as a word */
     F_FORM, F_GLOBAL, F_OUTSIDE,              /* all that the type says. a: as a word, b: where its structs start in `tags` */
     F_CALL, F_RACE, F_WORKER,                 /* name calls a; name does a, which no thread may; parallel() runs name, at a */
-    F_TOUCH, F_LOOSE, F_BORROW, F_VOID, F_REGROWN };
+    F_TOUCH, F_LOOSE, F_BORROW, F_VOID, F_REGROWN,
+    F_LIBRARY };                              /* made here under a name of the C library */
 struct fact { int file, kind, name, a, b; };
 LIST(facts, struct fact)
 struct facts_of { struct names names; struct facts all; struct ints tags, short_names, trusted; size_t elsewhere; };      /* tags: how many, tag, form, tag, form... elsewhere: globals that are made in no file given */
@@ -52,27 +53,35 @@ static void put_kind(struct text *t, const struct reader *r, int x)
     struct type y = ty(r, x);
     put(t, "<"); if (y.k) put(t, kind_name(y.k)); put(t, " "); put_word(t, say(r, y.text)); put(t, " "); put_kind(t, r, y.to); put(t, ">");
 }
-static void put_node(struct text *t, struct reader *r, int e, int top)      /* without parentheses. top: a constant of an enum is its number */
+static void put_full(struct facts_of *w, struct text *t, struct reader *r, int x, int param, struct map *tags);
+static void put_node(struct facts_of *w, struct text *t, struct reader *r, int e, struct map *tags OPT)      /* without parentheses. A constant of an enum is its number */
 {
     while (nd(r, e).k == E_PAR) e = nd(r, e).a;
     struct node n = nd(r, e);
-    if (top && n.k == E_ID && map_has(&r->enums, n.s)) {
+    if (n.k == E_ID && map_has(&r->places, n.s)) { put(t, "(@"); put_int(t, map_get(&r->places, n.s)); put(t, ")"); return; }
+    if (n.k == E_ID && map_has(&r->enums, n.s)) {
         struct num x = r->nums.v[map_get(&r->enums, n.s)]; char b[40];
         snprintf(b, sizeof b, "%s%llu", x.neg ? "-" : "", x.v); put(t, "("); put_int(t, E_NUM); put(t, " "); put(t, b); put(t, ")");
         return;
     }
-    if (n.k == E_ID && map_has(&r->places, n.s)) { put(t, "(@"); put_int(t, map_get(&r->places, n.s)); put(t, ")"); return; }
+    if (n.k == E_ID && (map_has(&r->mine_static, n.s) || map_has(&r->fn, n.s) && r->fns.v[map_get(&r->fn, n.s)].hidden)) {      /* another file may have another one with this name */
+        int v = map_get(&r->values, n.s), g = map_get(&r->globals, n.s); struct num x = v > 0 && ty(r, real(r, g)).fixed ? fold(r, v) : (struct num){0};
+        if (x.ok) { char b[40]; snprintf(b, sizeof b, " %s%llu)", x.neg ? "-" : "", x.v); put(t, "("); put_kind(t, r, real(r, g)); put(t, b); return; }
+        put(t, "(only in "); if (r->mine.p.n) put_word(t, say(r, r->mine.p.v[0].k)); put(t, " "); put_word(t, say(r, n.s)); put(t, ")");
+        return;
+    }
     if (!e) { put(t, "-"); return; }
     put(t, "("); put_int(t, n.k); put(t, " "); put_word(t, say(r, n.s));
-    if (n.t) { put(t, " "); put_kind(t, r, n.t); }
+    if (n.t) { put(t, " "); if (tags) put_full(w, t, r, n.t, 0, tags); else put_kind(t, r, n.t); }
     int parts[4] = {n.a, n.b, n.c, n.d};
-    for (int i = 0; i < 4; i++) if (parts[i]) { put(t, " "); put_int(t, i); put_node(t, r, parts[i], 0); }
-    if (n.k == E_CALL || n.k == E_LIT || n.k == E_INIT) for (int i = 0; i < n.n; i++) { put(t, " "); put_node(t, r, r->kids.v[n.at + i], 0); }
+    for (int i = 0; i < 4; i++) if (parts[i]) { put(t, " "); put_int(t, i); put_node(w, t, r, parts[i], tags); }
+    if (n.k == E_CALL || n.k == E_LIT || n.k == E_INIT) for (int i = 0; i < n.n; i++) { put(t, " "); put_node(w, t, r, r->kids.v[n.at + i], tags); }
     put(t, ")");
 }
-static void put_notes(struct text *t, struct reader *r, int x, int all)      /* sorted. all: also those of the type that it is another name for */
+static void put_notes(struct facts_of *w, struct text *t, struct reader *r, int x, struct map *tags OPT)      /* sorted. tags: also those of the type that it is another name for */
 {
     struct map m = {0}; struct ints l = {0};
+    int all = tags != 0;
     for (int more = 1; more;) {
         struct type y = ty(r, x);
         for (int i = 0; i < y.nnotes; i += 2) { int k = r->kids.v[y.notes + i], v = r->kids.v[y.notes + i + 1]; if (k != W_K_UNSAFE && !(all && k == W_STATIC)) map_set(&m, k, v); }
@@ -81,7 +90,7 @@ static void put_notes(struct text *t, struct reader *r, int x, int all)      /* 
     }
     for (size_t i = 0; i < m.p.n; i++) ints_add(&l, m.p.v[i].k);
     sort_words(r, &l);
-    for (size_t i = 0; i < l.n; i++) { int v = map_get(&m, l.v[i]); put(t, " "); put_word(t, say(r, l.v[i])); if (v) { put(t, "="); put_node(t, r, v, all); } }
+    for (size_t i = 0; i < l.n; i++) { int v = map_get(&m, l.v[i]); put(t, " "); put_word(t, say(r, l.v[i])); if (v) { put(t, "="); put_node(w, t, r, v, tags); } }
     map_free(m); free(l.v);
 }
 static void places(struct reader *r, struct type y)      /* a header may have other names for the parameters: their place counts */
@@ -93,15 +102,14 @@ static int signature(struct facts_of *w, struct reader *r, int f)      /* what a
 {
     struct text t = {0}; struct type y = ty(r, f);
     places(r, y);
-    for (int i = 0; i < y.nparams; i += 2) { int q = r->kids.v[y.params + i + 1], x = real(r, q); put_kind(&t, r, x); put_notes(&t, r, q, 0); put(&t, "\3"); }
+    for (int i = 0; i < y.nparams; i += 2) { int q = r->kids.v[y.params + i + 1], x = real(r, q); put_kind(&t, r, x); put_notes(w, &t, r, q, 0); put(&t, "\3"); }
     int x = real(r, y.to);
-    put_kind(&t, r, x); put_notes(&t, r, f, 0);
+    put_kind(&t, r, x); put_notes(w, &t, r, f, 0);
     map_clear(&r->places);
     int id = name_of(&w->names, &t);
     free(t.v);
     return id;
 }
-static void put_full(struct facts_of *w, struct text *t, struct reader *r, int x, int param, struct map *tags);
 static void put_members(struct facts_of *w, struct text *t, struct reader *r, int tag, struct map *tags)
 {
     struct members m = r->shapes.v[shape_of(r, tag)];
@@ -113,8 +121,8 @@ static void put_full(struct facts_of *w, struct text *t, struct reader *r, int x
     struct map outer = {0};
     if (y.k == Y_FN) { outer = TAKE(r->places); places(r, y); }
     put(t, "\1"); if (y.k) put(t, kind_name(y.k)); else put(t, "init"); put(t, "\3"); put_int(t, y.fixed && !param); put(t, "\3");      /* const int n is int n to who calls */
-    if (n.ok) { char b[40]; snprintf(b, sizeof b, "%s%llu", n.neg ? "-" : "", n.v); put(t, b); } else if (y.size) put_node(t, r, y.size, 1);
-    put(t, "\3"); put_notes(t, r, x, 1); put(t, "\3");
+    if (n.ok) { char b[40]; snprintf(b, sizeof b, "%s%llu", n.neg ? "-" : "", n.v); put(t, b); } else if (y.size) put_node(w, t, r, y.size, tags);
+    put(t, "\3"); put_notes(w, t, r, x, tags); put(t, "\3");
     if (y.k == Y_PTR || y.k == Y_ARR || y.k == Y_FUNC) put_full(w, t, r, y.to, 0, tags);
     else if (y.k == Y_FN) { for (int i = 0; i < y.nparams; i += 2) { put_full(w, t, r, r->kids.v[y.params + i + 1], 1, tags); put(t, "\3"); } put_full(w, t, r, y.to, 0, tags); }
     else if ((y.k == Y_STRUCT || y.k == Y_UNION) && shape_of(r, y.text) >= 0) {
@@ -189,6 +197,7 @@ static int same_forms(const struct facts_of *w, struct fact f, struct fact g)
 }
 /* ---- what is kept of a file */
 static void add_words(struct facts_of *w, const struct reader *r, int file, int kind, const struct map *m) { for (size_t i = 0; i < m->p.n; i++) if (m->p.v[i].k >= 0) { int x = name_text(&w->names, say(r, m->p.v[i].k)); fact(w, (struct fact){file, kind, x, 0, 0}); } }
+static int is_library(const struct reader *r, int f) { return map_has(&r->lib, f) || map_has(&r->known, f) || flags_of(f) & FORMATF; }
 static void gather(struct facts_of *w, int file, int path, struct reader *r, int fine)      /* path: the word of the name without its folder. fine: nothing was wrong */
 {
     if (r->dead) return;
@@ -200,13 +209,15 @@ static void gather(struct facts_of *w, int file, int path, struct reader *r, int
     for (size_t i = 0; i < r->trusted.n; i++) { int e = message(w, say(r, r->trusted.v[i]), "() in ", say(r, own), ": UNSAFE", ""); fact(w, (struct fact){file, F_TRUST, e, 0, 0}); }
     for (size_t i = 0; i < r->fn.p.n; i++) {
         struct fn f = r->fns.v[r->fn.p.v[i].v]; int id = name_text(&w->names, say(r, f.name));
-        if (f.body) { int s = signature(w, r, f.t); fact(w, (struct fact){file, F_HAS, id, s, 0}); }
+        if (f.body && f.hidden) continue;      /* no other file can call it */
+        if (f.body) { int s = signature(w, r, f.t); fact(w, (struct fact){file, F_HAS, id, s, f.stops}); if (is_library(r, f.name)) fact(w, (struct fact){file, F_LIBRARY, id, 0, 0}); }
         if (f.body || map_has(&r->used, f.name)) add_form(w, r, file, F_FORM, id, f.t);
     }
     for (size_t i = 0; i < r->globals.p.n; i++) {
         struct pair p = r->globals.p.v[i];
         if (p.k < 0) continue;
         int in = map_has(&r->inside, p.k), id = name_text(&w->names, say(r, p.k));
+        if (in && is_library(r, p.k)) fact(w, (struct fact){file, F_LIBRARY, id, 0, 0});
         if (in || map_has(&r->outside, p.k)) add_form(w, r, file, in ? F_GLOBAL : F_OUTSIDE, id, p.v);
     }
     for (size_t i = 0; i + 1 < r->w.calls.n; i += 2) { int a = name_text(&w->names, say(r, r->w.calls.v[i])), b = name_text(&w->names, say(r, r->w.calls.v[i + 1])); fact(w, (struct fact){file, F_CALL, a, b, 0}); }
@@ -220,7 +231,7 @@ static void gather(struct facts_of *w, int file, int path, struct reader *r, int
         int t = r->fns.v[g].t, to = ty(r, t).to, id = name_text(&w->names, say(r, u));
         if (noted(r, t, W_FROM) && real_kind(r, to_of(r, to)) == Y_VOID) fact(w, (struct fact){file, F_VOID, id, 0, 0});
         if (noted(r, t, W_K_UNSAFE)) { int e = message(w, say(r, u), "(), used in ", say(r, own), ": UNSAFE", ""); fact(w, (struct fact){file, F_TRUST, e, 0, 0}); }
-        else { int s = signature(w, r, t); fact(w, (struct fact){file, F_NEED, id, s, 0}); }
+        else { int s = signature(w, r, t); fact(w, (struct fact){file, F_NEED, id, s, r->fns.v[g].stops}); }
     }
 }
 /* ---- all files together */
@@ -268,6 +279,29 @@ static void say_of(struct facts_of *w, struct ints *bad, int file, int name, con
     free(t.v);
     ints_add(bad, id);
 }
+/* A struct that two files know has to be the same in both, also when it only gets from one to the other through a third that does not know what is in it */
+static void same_tags(struct facts_of *w, const struct map *shared, struct ints *bad)
+{
+    struct map form = {0}, from = {0}, told = {0};
+    for (size_t k = 0; k < w->all.n; k++) {
+        struct fact f = w->all.v[k];
+        if (f.kind != F_FORM && f.kind != F_GLOBAL && f.kind != F_OUTSIDE || map_get(shared, f.name) != -2) continue;
+        for (int i = 0; i < w->tags.v[f.b]; i++) {
+            int tag = w->tags.v[f.b + 1 + 2 * i], is = w->tags.v[f.b + 2 + 2 * i];
+            if (!map_has(&form, tag)) { map_set(&form, tag, is); map_set(&from, tag, f.file); continue; }
+            if (map_get(&from, tag) == f.file || map_has(&told, tag) || agree_words(w, map_get(&form, tag), is)) continue;
+            map_set(&told, tag, 1);
+            struct text t = {0};
+            put(&t, ": struct "); put(&t, called(w, tag)); put(&t, " is another one than in "); put(&t, called(w, w->short_names.v[map_get(&from, tag)]));
+            int id = name_of(&w->names, &t); free(t.v);
+            t = (struct text){0};
+            put(&t, called(w, w->short_names.v[f.file])); put(&t, called(w, id));
+            id = name_of(&w->names, &t); free(t.v);
+            ints_add(bad, id);
+        }
+    }
+    map_free(form); map_free(from); map_free(told);
+}
 static void together(struct facts_of *w, size_t files, int linked, struct ints *bad)      /* linked: there are objects or libraries as well */
 {
     for (int i = 0; i < (int)files; i++) for (size_t k = 0; k < w->all.n; k++) {
@@ -277,10 +311,15 @@ static void together(struct facts_of *w, size_t files, int linked, struct ints *
         if (f.kind == F_TRUST) ints_add(&w->trusted, f.name);
         if (f.kind == F_REGROWN && find_fact(w, i, F_BORROW, f.name) >= 0) say_of(w, bad, i, f.name, "() only lends its memory, so a struct cannot keep it");
     }
-    struct map has = {0}, made = {0}, forms = {0}, lends = {0}; size_t n = w->all.n;
+    struct map has = {0}, made = {0}, forms = {0}, lends = {0}, shared = {0}; size_t n = w->all.n, found = bad->n;
     for (size_t k = 0; k < n; k++) {
         struct fact f = w->all.v[k];
-        if (f.kind == F_HAS) map_set(&has, f.name, (int)k);
+        if (f.kind == F_LIBRARY) say_of(w, bad, f.file, f.name, " is a name of the C library: the library itself and other files would use this one. Give it another name");
+        if (f.kind == F_HAS) {
+            if (map_has(&has, f.name) && w->all.v[map_get(&has, f.name)].a != f.a) say_of(w, bad, f.file, f.name, "() is made in another file too, with other notes");
+            else if (!map_has(&has, f.name)) map_set(&has, f.name, (int)k);
+        }
+        if (f.kind == F_FORM || f.kind == F_GLOBAL || f.kind == F_OUTSIDE) { int one = map_get(&shared, f.name); if (!map_has(&shared, f.name)) map_set(&shared, f.name, f.file); else if (one != f.file) map_set(&shared, f.name, -2); }      /* -2: more than one file knows it */
         if (f.kind == F_BORROW) map_set(&lends, f.name, 1);
         if (f.kind == F_FORM && !map_has(&forms, f.name) && find_fact(w, f.file, F_HAS, f.name) >= 0) map_set(&forms, f.name, (int)k);
         if (f.kind == F_GLOBAL) {
@@ -294,6 +333,7 @@ static void together(struct facts_of *w, size_t files, int linked, struct ints *
         if (f.kind == F_NEED) {
             if (!map_has(&has, f.name)) say_of(w, bad, f.file, f.name, "() has no source here: give its file too, or write UNSAFE after its declaration to trust it");
             else if (w->all.v[map_get(&has, f.name)].a != f.a) say_of(w, bad, f.file, f.name, "() is declared with other notes than where it is made");
+            else if (f.b && !w->all.v[map_get(&has, f.name)].b) say_of(w, bad, f.file, f.name, "() is _Noreturn here, but not where it is made");
             int own = find_fact(w, f.file, F_FORM, f.name);
             if (map_has(&forms, f.name) && own >= 0 && !same_forms(w, w->all.v[map_get(&forms, f.name)], w->all.v[own])) say_of(w, bad, f.file, f.name, "() has a struct in it that is another one where it is made");
         }
@@ -302,6 +342,7 @@ static void together(struct facts_of *w, size_t files, int linked, struct ints *
         else if (linked) { struct text t = {0}; put(&t, called(w, f.name)); put(&t, ", a global used in "); put(&t, called(w, w->short_names.v[f.file])); put(&t, ": made elsewhere"); int e = name_of(&w->names, &t); free(t.v); ints_add(&w->trusted, e); w->elsewhere++; }
         else say_of(w, bad, f.file, f.name, " is not made in any file given");
     }
+    if (bad->n == found) same_tags(w, &shared, bad);
     races(w, bad);
-    map_free(has); map_free(made); map_free(forms); map_free(lends);
+    map_free(shared); map_free(has); map_free(made); map_free(forms); map_free(lends);
 }

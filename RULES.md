@@ -49,6 +49,7 @@ that the function changes. An argument that the call itself may change is read o
 1. Memory has one owner. Using it after it is freed or given away is an error, also through loops, `switch` and `goto`.
 2. Only an owner may free. A pointer without `OWNED` is borrowed.
 3. A borrowed pointer may not outlive what it points into: freed memory, a list that may have grown, or a block that ended.
+   A `(type){...}` ends with its block too, and the body of an `if` or a loop is a block, also without `{ }`.
 4. While a function may change what `x` owns, no other argument may point into `x`. Two members are two things: `put(&r->text, r->other.v)` is fine if
    both own all that they point to.
    The same goes for the parts of any expression, because C may work them out in any order: `l->v[0] = add(l, x);` is an
@@ -66,7 +67,8 @@ that the function changes. An argument that the call itself may change is read o
    in `return`, `break`, `continue`, `goto` or `exit`. In between, only the first statement may call anything but `malloc`, `calloc`, `realloc` and `strlen`: another
    function could look at the struct while it is not right. Anything else between them ends the group, and then what came before has to fit by itself.
    So a length can become smaller alone, and a pointer can change alone if there is still enough behind it, or if it becomes `NULL` and has `OPT`.
-   `COUNT`, `ATMOST` and `WHEN` in a struct may only name plain numbers of that same struct, not a part of an array or of a struct in it.
+   `COUNT`, `ATMOST` and `WHEN` in a struct may only name plain numbers of that same struct, not a part of an array or of a struct in it, and constants.
+   If the `WHEN` of two members of a union can hold at once, and one of them has a pointer, neither may be used while both hold: the program stops.
 7. No reading memory as another type, no numbers that become pointers, no removing `const`.
 8. Memory from `malloc` and `realloc`, and all locals, start as zero.
 9. A struct can hold borrowed pointers and be passed, returned and copied. The tool follows how long they are valid. A struct
@@ -75,10 +77,11 @@ that the function changes. An argument that the call itself may change is read o
 10. A function pointer only takes a function with the same types **and the same notes**. Calling a NULL one stops the program.
 11. All memory owned by globals and `static`s counts as one owner. After calling a function that uses such a global (also
     through others, a function pointer or another file), nothing borrowed from it may be used.
-12. A global may not hold a borrowed pointer.
+12. A global may not hold a borrowed pointer. What it starts as is checked in the file that makes it: functions need the notes of their place, and `OWNED` starts as `NULL`.
 13. Nothing is promised to GCC without proof: `restrict` is ignored, attributes such as `noreturn` or `packed`, most
     `#pragma`s and flags such as `-Ofast` are refused.
-14. A function without source here must be `UNSAFE`. About 130 library functions are known: memory, `str...`, `ctype.h`,
+14. No function or global may have the name of a function of the C library, unless it is `static`: other files, and the library itself, would use it.
+    A function without source here must be `UNSAFE`. About 130 library functions are known: memory, `str...`, `ctype.h`,
     `math.h`, files (`fopen fgets fread fprintf fclose`...), `printf snprintf sscanf`, `sprintf` (the program stops when the text does not fit), and `assert`. Not `gets`.
 15. Some of them are read in a special way:
     - `qsort(v, n, sizeof *v, cmp)`: `cmp` is a function `int cmp(const void *a, const void *b)` in the same file that casts `a` and `b`, or puts
@@ -192,7 +195,8 @@ unlock(&s->m);
 
 There may be more jobs than cores: if a thread goes to sleep while a job has not started yet, an extra thread starts for it.
 
-All files of a program have to declare a shared global, struct or function in the same way.
+All files of a program have to declare a shared global, struct or function in the same way. In a note the value of a constant counts, not its name.
+That also holds for a struct that gets from one file to another through a third, which does not know what is in it.
 
 ## Example
 

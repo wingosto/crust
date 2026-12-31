@@ -1,2 +1,4 @@
+file22.i: abort is a name of the C library: the library itself and other files would use this one. Give it another name
+file22.i: printf is a name of the C library: the library itself and other files would use this one. Give it another name
 t.c:2: a call of something that is no function  [own_names]
 t.c:2: returns a pointer without OWNED  [malloc]

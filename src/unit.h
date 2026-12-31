@@ -166,6 +166,13 @@ static int convert(struct reader *r, const struct text *run, struct text *out, s
     endless(r);
     if (r->bad) { int why = r->why; ints_add(errors, why); return REFUSED; }
     if (r->entries.p.n) entry_globals(r);
+    for (size_t i = 0; i < r->hasinit.p.n; i++) {      /* other files may use it, and see nothing of how it starts */
+        int g = r->hasinit.p.v[i].k;
+        if (g < 0 || !map_has(&r->inside, g) || !holds(r, map_get(&r->globals, g), H_RAW)) continue;
+        r->i = map_get(&r->starts_at, g); r->w.whose = g; r->w.file = r->t.v[r->i].file; r->w.line = r->t.v[r->i].line;
+        if (!tabled(r, g) || r->bad) { note_error(r, errors, r->why, "", g); r->bad = 0; r->dead = 0; r->deep = 0; r->tmp.n = 0; }
+        r->w.whose = 0;
+    }
     comparisons(r);
     struct map near = {0}, done = {0}; struct ints todo = {0}, new = {0}; struct places l = {0}; int again = 0;
     touching(r);

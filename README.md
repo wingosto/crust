@@ -91,10 +91,12 @@ python tests5.py                        qsort, strtok, memchr, strtod, div, and 
 python tests6.py                        lists of pointers, and the address of a pointer
 python tests7.py                        the notes that --notes guesses
 python tests8.py                        a pointer and its length in a struct, changed one after the other
+python tests9.py                        attacks by hand: notes in unusual places, and files that do not agree
 python broken.py 60 1                   programs that are wrong: the right errors, and never a crash
 python stress.py                        sleeping threads, many times
 python attack.py 60 1                   breaks programs at random; what still builds may never touch wrong memory (Windows, Linux)
 python attack_pairs.py 60 1             the same for a pointer and its length in a struct (Windows, Linux)
+python attack_files.py 60 1             the same for programs of several files that do not agree (Windows, Linux)
 python attack_results.py 60 1           the same for what functions promise of their results (Windows, Linux)
 python attack_threads.py 60 1           the same for threads, with a race detector (Windows, Linux)
 python attack_loops.py 60 1             random loops: with and without checks they have to do the same

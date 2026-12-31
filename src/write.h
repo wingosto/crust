@@ -13,7 +13,6 @@ static int fill(struct reader *r, const char *f TEXT, struct ids x)      /* f wi
     return id;
 }
 #define FILL(f, ...) fill(r, f, (struct ids){{__VA_ARGS__}})
-static int digits(struct reader *r, struct num x) { struct text t = {0}; char b[32]; if (x.neg) text_add(&t, '-'); snprintf(b, sizeof b, "%llu", x.v); put(&t, b); int id = name_of(&r->names, &t); free(t.v); return id; }
 static int join(struct reader *r, size_t from, const char *sep TEXT)      /* the words at the end of tmp as one */
 {
     struct text t = {0};
@@ -107,6 +106,31 @@ static int about(struct reader *r, int c, int e)      /* the note c of the membe
     map_free(m);
     return x;
 }
+static int parted(const struct reader *r, int a, int b)      /* a and b never hold both: k == 1 and k == 2, or x and !x */
+{
+    struct node x = snd(r, a), y = snd(r, b);
+    if (x.k == E_BIN && x.s == W_LAND) return parted(r, x.a, b) || parted(r, x.b, b);
+    if (y.k == E_BIN && y.s == W_LAND) return parted(r, a, y.a) || parted(r, a, y.b);
+    if (x.k == E_UN && x.s == W_NOT && same_expr(r, x.a, b, 0, 0) || y.k == E_UN && y.s == W_NOT && same_expr(r, a, y.a, 0, 0)) return 1;
+    if (x.k != E_BIN || y.k != E_BIN || !same_expr(r, x.a, y.a, 0, 0)) return 0;
+    if (x.s == W_EQ && y.s == W_NE || x.s == W_NE && y.s == W_EQ) return same_expr(r, x.b, y.b, 0, 0);
+    struct num p = fold(r, x.b), q = fold(r, y.b);
+    return x.s == W_EQ && y.s == W_EQ && p.ok && q.ok && !p.neg && !q.neg && p.v >> 31 == 0 && q.v >> 31 == 0 && p.v != q.v;
+}
+static int when_of(struct reader *r, int e)      /* when the member e of a union is what is in it, and no other member with pointers or beside pointers is */
+{
+    int t = typ(r, e), c = r->bad ? 0 : with_type(r, t, W_WHEN); struct node n = nd(r, e);
+    int u = r->bad ? 0 : typ(r, n.a); struct members m = members(r, u);
+    if (r->bad) return 0;
+    int all = c, raw = holds(r, t, H_RAW);
+    for (int i = 0; i < m.n; i += 2) {
+        int q = r->kids.v[m.at + i + 1], d = with_type(r, q, W_WHEN);
+        if (r->kids.v[m.at + i] == n.s || !raw && !holds(r, q, H_RAW) || parted(r, c, d)) continue;
+        int in = make(r, (struct node){.k = E_PAR, .a = d}), not = make(r, (struct node){.k = E_UN, .s = W_NOT, .a = in}), had = make(r, (struct node){.k = E_PAR, .a = all});
+        all = make(r, (struct node){.k = E_BIN, .s = W_LAND, .a = had, .b = not});
+    }
+    return about(r, all, e);
+}
 static int has_name(const struct reader *r, int e, int name) { struct map m = {0}; names_only(r, e, &m); int yes = map_has(&m, name); map_free(m); return yes; }
 static void counted(struct reader *r, int e, struct ints *out)      /* the pointers that e is the length of */
 {
@@ -164,7 +188,7 @@ enum { K_NEEDS, K_INDEX, K_PAST };
 static int check_add(struct reader *r, struct check c, const char *key TEXT)
 {
     if (r->bad) return 0;
-    c.fn = r->fns.v[r->o.fn].name; c.file = r->w.file; c.line = r->w.line; c.key = intern(r, key);
+    c.fn = r->w.whose ? r->w.whose : r->fns.v[r->o.fn].name; c.file = r->w.file; c.line = r->w.line; c.key = intern(r, key);
     return checks_add(&r->w.log, c) + 1;
 }
 static int number_of(struct reader *r, int k) { struct num x = {.ok = 1, .v = (unsigned long long)(k < 0 ? 0 : k)}; return digits(r, x); }
@@ -241,7 +265,7 @@ static int guards(struct reader *r, int e)      /* a place in a union may only b
 {
     size_t from = r->tmp.n;
     for (int z = strip(r, e); !r->bad && (nd(r, z).k == E_MEM || nd(r, z).k == E_AT); z = strip(r, nd(r, z).a)) if (in_union(r, z)) {
-        int t = typ(r, z), c = about(r, with_type(r, t, W_WHEN), z), q = code(r, c);
+        int c = when_of(r, z), q = code(r, c);
         q = need(r, q, "when", 0, z); q = FILL("$;", q);
         ints_add(&r->tmp, q);
     }
@@ -413,6 +437,7 @@ static int length_(struct reader *r, int e)
     if (r->bad) return 0;
     struct type y = ty(r, real(r, raw));
     if (y.k == Y_ARR && !is_table(r, e)) {
+        if (n.k == E_ID && !y.size && !scope_get(r, n.s) && map_has(&r->outside, n.s) && !map_has(&r->inside, n.s)) { no_name(r, "this file does not say how long it is, write its size between the [ ]: ", n.s); return 0; }
         if (n.k == E_ID && (!y.size || !fold(r, y.size).ok)) return FILL("(sizeof($) / sizeof($[0]))", n.s, n.s);
         if (!y.size) { no(r, "an array of unknown size"); return 0; }
         int x = code(r, y.size);
@@ -852,7 +877,7 @@ static int fits(struct reader *r, int t, struct node v, int at)      /* the chec
         ints_add(&r->tmp, q);
     }
     for (size_t i = 0; i < tags.n && !r->bad; i++) {
-        int p = tags.v[i], q = typ(r, p), c = about(r, with_type(r, q, W_WHEN), p);
+        int p = tags.v[i], c = when_of(r, p);
         c = code(r, c); c = need(r, c, "when", 0, p); c = FILL("$;", c);
         ints_add(&r->tmp, c);
     }
@@ -874,6 +899,7 @@ static void lasting(struct reader *r, int t, int e, int whose)
     struct node v = nd(r, e); struct leafs ls = {0}; int q = real(r, t), k = ty(r, q).k;
     if (v.k != E_INIT) {
         if (k != Y_PTR) { no(r, "a struct with pointers as one value: write its members out, { {...} }, or put it in afterwards"); return; }      /* nobody would look at what its pointers lead to */
+        if (noted(r, q, W_OWNED) || noted(r, t, W_OWNED)) { if (!null(r, e)) no(r, "OWNED starts as NULL here: only malloc and the like give memory that may be freed"); return; }
         if (noted(r, q, W_TEXT) && static_text(r, e)) { only_read(r, q, e); return; }
         struct node x = snd(r, e), b = x.k == E_UN && x.s == W_AND ? snd(r, x.a) : x;
         while (!r->bad && (b.k == E_AT || b.k == E_MEM) && kind_at(r, b.a) != Y_PTR) b = snd(r, b.a);
@@ -914,6 +940,7 @@ static int tabled(struct reader *r, int name)
     int t = map_get(&r->globals, name), v = map_get(&r->values, name), file = r->w.file, line = r->w.line;
     struct ints scope = TAKE(r->scope), blocks = TAKE(r->blocks);
     scope_open(r);
+    if (v < 0 && map_has(&r->hasinit, name)) no(r, "what it starts as is not understood");
     if (v < 0) v = zero_list(r);
     lasting(r, t, v, FOREVER);
     if (!r->bad) {
@@ -1203,7 +1230,7 @@ static int member_code(struct reader *r, int e)
     struct node n = nd(r, e);
     if (!r->w.bare && !r->w.inside && in_union(r, e)) {
         if (!pure(r, e)) no(r, "a union in something with side effects");
-        int t = typ(r, e), c = r->bad ? 0 : about(r, with_type(r, t, W_WHEN), e);
+        int c = r->bad ? 0 : when_of(r, e);
         c = code(r, c); c = need(r, c, "when", 0, e);
         int a = code(r, n.a);
         return FILL("($, $.$)", c, a, n.s);
@@ -1447,7 +1474,7 @@ static int code_(struct reader *r, int e, int with)
     switch (n.k) {
     case E_PAR: { int x = code(r, n.a); return FILL("($)", x); }
     case E_NUM: case E_CHR: case E_STR: return n.s;
-    case E_ID: { typ(r, e); if (is_global(r, n.s) && holds(r, map_get(&r->globals, n.s), H_PTR) && !r->bad && !tabled(r, n.s)) no(r, "a global with pointers"); return n.s; }
+    case E_ID: { typ(r, e); if (is_global(r, n.s) && holds(r, map_get(&r->globals, n.s), H_RAW) && !r->bad && !tabled(r, n.s)) no(r, "a global with pointers"); return n.s; }
     case E_SIZET: { int s = spelled(r, n.t, W_NONE); return FILL("sizeof($)", s); }
     case E_SIZEE: {
         struct node x = snd(r, n.a);

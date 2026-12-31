@@ -135,10 +135,18 @@ static int muts_(struct reader *r, int t, const struct seen *up OPT)
     return yes;
 }
 static int muts(struct reader *r, int t) { return muts_(r, t, 0); }
+static int digits(struct reader *r, struct num x) { struct text t = {0}; char b[32]; if (x.neg) text_add(&t, '-'); snprintf(b, sizeof b, "%llu", x.v); put(&t, b); int id = name_of(&r->names, &t); free(t.v); return id; }
+static int same_expr(const struct reader *r, int a, int b, int f, int g);
+static int same_size(const struct reader *r, struct type x, struct type y)      /* two arrays */
+{
+    struct num a = x.size ? fold(r, x.size) : (struct num){0}, b = y.size ? fold(r, y.size) : (struct num){0};
+    return a.ok && b.ok ? a.v == b.v && a.neg == b.neg : same_expr(r, x.size, y.size, 0, 0);
+}
 static int same(struct reader *r, int a, int b)
 {
     struct type x = ty(r, real(r, a)), y = ty(r, real(r, b));
     if (x.k != y.k) return 0;
+    if (x.k == Y_ARR) return same_size(r, x, y) && same(r, x.to, y.to);
     return x.k == Y_PTR ? same(r, x.to, y.to) : x.text == y.text;
 }
 static int is_char(struct reader *r, int t) { struct type y = ty(r, real(r, t)); return y.k == Y_INT && (y.text == W_CHAR || y.text == W_UCHAR || y.text == W_SCHAR); }
@@ -154,7 +162,7 @@ static int looks_same(const struct reader *r, int a, int b)
 {
     if (!a || !b) return a == b;
     struct type x = ty(r, a), y = ty(r, b);
-    return x.k == y.k && x.text == y.text && looks_same(r, x.to, y.to);
+    return x.k == y.k && x.text == y.text && (x.k != Y_ARR || same_size(r, x, y)) && looks_same(r, x.to, y.to);
 }
 static int same_expr(const struct reader *r, int a, int b, int f, int g)
 {
@@ -198,7 +206,7 @@ static int same_type(struct reader *r, int a, int b)
     if (x.k != y.k) return 0;
     if (!deeper(r)) { r->deep--; return 0; }
     if (x.k == Y_FUNC) yes = same_fn(r, x.to, y.to);
-    else if (x.fixed == y.fixed) yes = x.k == Y_PTR || x.k == Y_ARR ? same_type(r, x.to, y.to) : x.text == y.text;
+    else if (x.fixed == y.fixed) yes = x.k == Y_PTR || x.k == Y_ARR && same_size(r, x, y) ? same_type(r, x.to, y.to) : x.k != Y_ARR && x.text == y.text;
     r->deep--;
     return yes;
 }
@@ -221,6 +229,7 @@ static const char *kind_name(int k) FROM(0) TEXT
 {
     return k == Y_INT ? "int" : k == Y_VOID ? "void" : k == Y_PTR ? "ptr" : k == Y_ARR ? "arr" : k == Y_STRUCT ? "struct" : k == Y_UNION ? "union" : k == Y_FN ? "fn" : k == Y_NAMED ? "named" : "func";
 }
+static int member(const struct reader *r, struct members m, int name);
 static int only_numbers(struct reader *r, int c, struct members m)      /* a note of a member: were it about a part of something, that could change unseen */
 {
     struct ints all = {0}; int ok = 1;
@@ -229,6 +238,7 @@ static int only_numbers(struct reader *r, int c, struct members m)      /* a not
         struct node n = nd(r, all.v[i]);
         if (n.k == E_MEM || n.k == E_AT || n.k == E_CALL || n.k == E_UN && (n.s == W_MUL || n.s == W_AND)) ok = 0;
         for (int j = 0; n.k == E_ID && j < m.n; j += 2) if (r->kids.v[m.at + j] == n.s && real_kind(r, r->kids.v[m.at + j + 1]) != Y_INT) ok = 0;
+        if (n.k == E_ID && !member(r, m, n.s) && !map_has(&r->enums, n.s)) { int g = map_get(&r->globals, n.s); ok &= g >= 0 && ty(r, real(r, g)).fixed; }      /* a global that changes would say something new of every struct */
     }
     free(all.v);
     return ok;
@@ -603,6 +613,7 @@ static void match(struct reader *r, int t, int e)      /* a function goes only w
     if (r->bad || a && null(r, e)) return;
     if (a != b) { no(r, b ? "a function where a number or pointer belongs" : "a function pointer made from something else"); return; }
     if (!a) return;
+    if (n.k == E_CAST) { no(r, "a cast of a function"); return; }
     int q = typ(r, e);
     if (!r->bad && !same_fn(r, y.to, ty(r, real(r, q)).to)) no(r, "a function with other types or notes than expected");
 }

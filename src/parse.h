@@ -746,9 +746,9 @@ static int function(struct reader *r, int a, int store, struct decl d)      /* w
 {
     int old = map_get(&r->fn, d.name), at = r->i; struct tok k = r->t.v[a];
     ints_add(&r->written, d.name); ints_add(&r->written, a); ints_add(&r->written, at); ints_add(&r->written, d.t); ints_add(&r->written, cur(r) == W_LCUR);
-    struct fn f = {.stops = !!(store & IS_NORETURN), .name = d.name, .t = d.t, .tok = a, .file = k.file, .start = k.at};
+    struct fn f = {.stops = !!(store & IS_NORETURN), .hidden = !!(store & IS_STATIC), .name = d.name, .t = d.t, .tok = a, .file = k.file, .start = k.at};
     if (old >= 0) {
-        f.stops |= r->fns.v[old].stops; f.t = merged(r, d.name, r->fns.v[old].t, d.t);
+        f.stops |= r->fns.v[old].stops; f.hidden |= r->fns.v[old].hidden; f.t = merged(r, d.name, r->fns.v[old].t, d.t);
         if (r->bad) return 0;
     }
     if (cur(r) == W_LCUR) { f.brace = r->i; skip(r); if (r->bad) return 0; f.end = r->t.v[r->i - 1].end; f.body = 1; }
@@ -790,7 +790,7 @@ static void global(struct reader *r, int store, struct decl d)
     else if (store & IS_STATIC) map_set(&r->mine_static, d.name, 1);
     else map_set(&r->inside, d.name, 1);
     if (!got(r, W_SET)) return;
-    map_set(&r->hasinit, d.name, 1);
+    map_set(&r->hasinit, d.name, 1); map_set(&r->starts_at, d.name, r->i);
     int i = r->i, deep = r->deep, e = cur(r) == W_LCUR ? inits(r, E_INIT, 0) : assign(r);
     if (!r->bad) { map_set(&r->values, d.name, e); return; }
     if (r->dead) return;
@@ -847,7 +847,7 @@ static void reader_free(struct reader r)      /* after owners_clear */
 {
     owners_free(r.o); writer_free(r.w);
     names_free(r.names); free(r.text.v); free(r.t.v); free(r.nodes.v); free(r.types.v); free(r.kids.v); free(r.tmp.v); free(r.msg.v);
-    map_free(r.entries); map_free(r.typedefs); map_free(r.structs); map_free(r.sound); map_free(r.places); map_free(r.fn); map_free(r.consts); map_free(r.globals); map_free(r.enums); map_free(r.enumt); map_free(r.inside); map_free(r.outside);
+    map_free(r.entries); map_free(r.typedefs); map_free(r.structs); map_free(r.sound); map_free(r.places); map_free(r.starts_at); map_free(r.fn); map_free(r.consts); map_free(r.globals); map_free(r.enums); map_free(r.enumt); map_free(r.inside); map_free(r.outside);
     map_free(r.mine_static); map_free(r.hasinit); map_free(r.values); map_free(r.mine); map_free(r.vec);
     free(r.shapes.v); free(r.written.v); free(r.bodies.v); free(r.fns.v); free(r.nums.v); free(r.odd.v); free(r.skipped.v);
     map_free(r.seen); free(r.trusted.v); map_free(r.lib); map_free(r.known); map_free(r.used); free(r.scope.v); free(r.blocks.v);

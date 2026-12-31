@@ -304,6 +304,14 @@ static int roots_(struct reader *r, int e, const struct map *into)
         return is_ptr_type(r, t) && !noted(r, t, W_OWNED) ? held(r, e, into) : roots(r, n.a, into);
     }
     case E_CAST: case E_UN: case E_POST: case E_BIN: return roots(r, n.a, into);
+    case E_LIT: {      /* it lives as long as the block it is in, as a variable without a name */
+        int q = 0, deep = digits(r, num_of(r->blocks.n, 0)), v = line_of(r, "the (...){...} of block ", deep, "", 0, ""), in = 0;
+        for (int i = 0, k; !r->bad && (k = kid(r, e, i)) >= 0; i++) { int x = roots(r, k, into); q = set_or(r, q, x); }
+        for (size_t i = 0; i < r->o.vis.n; i++) in |= r->o.vis.v[i] == v;
+        if (!in) ints_add(&r->o.vis, v);
+        map_set(&r->o.types, v, n.t);
+        return set_add(r, q, v);
+    }
     default: { int q = 0; for (int i = 0, k; !r->bad && (k = kid(r, e, i)) >= 0; i++) { int x = roots(r, k, into); q = set_or(r, q, x); } return q; }
     }
 }
@@ -1197,13 +1205,14 @@ static void same_arena(struct reader *r, int e, const struct seen *up OPT)      
     for (size_t i = 0; i < all.n && !r->bad; i++) { struct node y = nd(r, all.v[i]); if (y.k == E_SET && id_of(r, y.a) == n.s) same_arena(r, y.b, &s); else if (y.k == S_VAR && y.s == n.s && y.a) same_arena(r, y.a, &s); }
     free(all.v);
 }
+static int nameless(const struct reader *r, int v) { return !strncmp(say(r, v), "the (", 5); }      /* memory of a (type){...} */
 static void leave(struct reader *r, size_t vis, size_t brk, size_t cont, struct state *st)      /* the end of a block: what points into its variables is dead, also where a break or goto left it */
 {
     struct ints ended = {0}, why = {0};
     for (size_t i = vis; i < r->o.vis.n; i++) {
         int v = r->o.vis.v[i];
         if (map_has(&r->o.fixed, v) || is_ptr_type(r, var_type(r, v))) continue;
-        int w = line_of(r, "what it points into, ", v, ", ended with its block", 0, "");
+        int w = nameless(r, v) ? intern(r, "what it points into, a (type){...}, ended with its block") : line_of(r, "what it points into, ", v, ", ended with its block", 0, "");
         ints_add(&ended, v); ints_add(&why, w);
     }
     r->o.vis.n = vis;
@@ -1211,6 +1220,7 @@ static void leave(struct reader *r, size_t vis, size_t brk, size_t cont, struct 
 #define EACH_OF(list, from, field) \
     for (size_t i = from; ended.n && i < r->o.list.n; i++) { struct state x = TAKE(r->o.list.v[i] field); for (size_t k = 0; k < ended.n; k++) kill(r, &x, ended.v[k], why.v[k]); r->o.list.v[i] field = x; }
     EACH_OF(brk, brk, ) EACH_OF(cont, cont, ) EACH_OF(jumps, 0, .st)
+    for (size_t k = 0; k < ended.n; k++) if (nameless(r, ended.v[k])) map_drop(&st->gone, ended.v[k]);      /* the next one is another one */
     free(ended.v); free(why.v);
 }
 static struct jump jump_now(struct reader *r, const struct state *st, int label) { struct jump j = {.st = state_copy(st), .label = label}; for (size_t i = 0; i < r->o.vis.n; i++) { int v = r->o.vis.v[i]; ints_add(&j.vis, v); } return j; }
@@ -1218,7 +1228,7 @@ static struct jump jump_copy(const struct jump *j) { struct jump x = {.st = stat
 static struct state arrives(struct reader *r, struct jump at)      /* a jump to here. What was declared on the way was never set there */
 {
     int why = intern(r, "a jump can skip its declaration");
-    for (size_t i = 0; i < r->o.vis.n; i++) { int v = r->o.vis.v[i], in = 0; for (size_t j = 0; j < at.vis.n; j++) in |= at.vis.v[j] == v; if (!in) map_set(&at.st.gone, v, why); }
+    for (size_t i = 0; i < r->o.vis.n; i++) { int v = r->o.vis.v[i], in = 0; for (size_t j = 0; j < at.vis.n; j++) in |= at.vis.v[j] == v; if (!in && !nameless(r, v)) map_set(&at.st.gone, v, why); }
     free(at.vis.v);
     return at.st;
 }
@@ -1302,7 +1312,7 @@ static void declares(struct reader *r, struct node v, struct state *st)
         else use(r, init, st);
     }
     scope_add(r, v.s, v.t); ints_add(&r->o.vis, v.s);
-    if (!init) fresh(r, st, v.s);
+    if (!init || k != Y_PTR) fresh(r, st, v.s);
 }
 static void check(struct reader *r, int s, struct state *st);
 static void show_state(const struct reader *r, const struct state *st)
@@ -1312,6 +1322,19 @@ static void show_state(const struct reader *r, const struct state *st)
     for (size_t i = 0; i < st->gone.p.n; i++) if (st->gone.p.v[i].k >= 0) printf(" [%s %s]", say(r, st->gone.p.v[i].k), say(r, st->gone.p.v[i].v));
     for (size_t i = 0; i < st->into.p.n; i++) if (st->into.p.v[i].k >= 0 && st->into.p.v[i].v) { printf(" %s:", say(r, st->into.p.v[i].k)); for (int j = 0; j < set_size(r, st->into.p.v[i].v); j++) printf("%s,", say(r, set_at(r, st->into.p.v[i].v, j))); }
     putchar('\n');
+}
+static void check_(struct reader *r, int s, struct state *st);
+/* For C this is a block, with or without { }: a (type){...} in it ends here. itself: s is the statement that is one */
+static void check_block(struct reader *r, int s, struct state *st, int itself)
+{
+    size_t vis = r->o.vis.n, brk = r->o.brk.n, cont = r->o.cont.n;
+    if (r->bad) return;
+    scope_open(r);
+    if (itself) { if (deeper(r)) check_(r, s, st); r->deep--; } else check(r, s, st);
+    int dead = st->dead;
+    if (dead) state_clear(st);
+    leave(r, vis, brk, cont, st); scope_close(r);
+    st->dead = dead;
 }
 static void check_loop(struct reader *r, int at, struct state *st)      /* round and round, until nothing new comes out of it */
 {
@@ -1329,7 +1352,7 @@ static void check_loop(struct reader *r, int at, struct state *st)      /* round
             if (cond) use(r, cond, &b);
         }
         struct state a = state_copy(&b);
-        check(r, body, &a);
+        check_block(r, body, &a, 0);
         for (size_t i = cont; i < r->o.cont.n; i++) { struct state c = state_copy(&r->o.cont.v[i]); state_join(r, &a, c); }
         if (!a.dead && n.k == S_DO) { r->o.w = at; use(r, cond, &a); }
         if (!a.dead && step) { r->o.w = at; use(r, step, &a); }
@@ -1373,8 +1396,8 @@ static void check_(struct reader *r, int s, struct state *st)      /* one statem
     case S_IF: {
         use(r, n.a, st);
         struct state a = state_copy(st);
-        check(r, n.b, &a);
-        if (n.c) check(r, n.c, st);
+        check_block(r, n.b, &a, 0);
+        if (n.c) check_block(r, n.c, st, 0);
         struct state b = state_take(st);
         state_join(r, &a, b); state_put(st, a);
         return;
@@ -1418,8 +1441,9 @@ static void check(struct reader *r, int s, struct state *st)
     if (r->bad) return;
     r->o.w = s;
     if (st->dead) state_clear(st);
-    if (deeper(r)) check_(r, s, st);
-    r->deep--;
+    int k = nd(r, s).k;
+    if (k == S_IF || k == S_DO || k == S_SWITCH) check_block(r, s, st, 1);
+    else { if (deeper(r)) check_(r, s, st); r->deep--; }
     if (r->o.trace && !r->bad) show_state(r, st);
 }
 static void owners_clear(struct reader *r)
