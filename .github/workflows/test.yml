@@ -59,6 +59,9 @@ jobs:
       - name: Lists of pointers
         if: ${{ !cancelled() }}
         run: python ci.py tests6.py
+      - name: Guessed notes
+        if: ${{ !cancelled() }}
+        run: python ci.py tests7.py
       - name: The command, over and over
         if: ${{ !cancelled() }}
         run: python ci.py again.py 45

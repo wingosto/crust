@@ -1209,6 +1209,7 @@ static int address(struct reader *r, int x, int with)
     if (n.k == E_MEM && noted(r, t, W_K_ATMOST) && !again) wrong(r, "the address of a limited number, ", n.s, "", 0, "");
     if (n.k == E_MEM && noted(r, t, W_STAYS)) wrong(r, "the address of ", n.s, ", which STAYS", 0, "");
     int k = real_kind(r, t);
+    if (k == Y_PTR && n.k == E_ID) no(r, "the address of a pointer: what it is given to has to say what it leads to, after its own star, as in void make(const char *OWNED TEXT *out)");
     if (k == Y_PTR || k == Y_ARR) no(r, "the address of a pointer or array");
     if (tag_of(r, x)) wrong(r, "the address of ", n.s, ", which says what is in a union", 0, "");
     int p = place_code(r, x);
@@ -1609,10 +1610,24 @@ static int stmt_code(struct reader *r, int s)
 }
 
 /* ---- functions */
+static void plain_free(struct reader *r, int s)      /* free((char *)p) of a const char *p: the cast is only there for C. What is freed is p, by all rules for it */
+{
+    struct ints all = {0};
+    if (body_of(r, W_F_FREE)) return;
+    walk(r, s, &all);
+    for (size_t i = 0; i < all.n; i++) {
+        struct node n = nd(r, all.v[i]);
+        if (n.k != E_CALL || n.n != 1 || id_of(r, n.a) != W_F_FREE) continue;
+        struct node c = snd(r, arg(r, n, 0));
+        while (c.k == E_CAST && real_kind(r, c.t) == Y_PTR && (snd(r, c.a).k == E_ID || snd(r, c.a).k == E_MEM || snd(r, c.a).k == E_AT || snd(r, c.a).k == E_CAST)) { int in = c.a; r->kids.v[n.at] = in; c = snd(r, in); }
+    }
+    free(all.v);
+}
 static int body_code(struct reader *r, int f)      /* what is in the function number f. Read once */
 {
     if (r->fns.v[f].body > 1) return r->fns.v[f].body;
     int s = ast(r, f);
+    if (!r->bad) plain_free(r, s);
     if (!r->bad) s = special(r, f, s);
     if (!r->bad && r->entries.p.n) entries(r, f, s);
     if (!r->bad) r->fns.v[f].body = s;

@@ -45,9 +45,26 @@ crust a.c b.c -o program -O2 -lm        several files, GCC's flags and libraries
 crust a.c -c -o a.o                     one file of a program that is built in another way
 crust program.c --check                 only say what is wrong, and which checks stay
 crust program.c --emit -o safe.c        the C with its checks, as GCC gets it
+crust old.c --notes -o new.c            a copy with the notes that crust can guess
 ```
 
 Without a `-O` flag it builds with `-O3`. Flags that could change what the code means, such as `-Ofast`, are refused.
+
+### A program without notes
+
+`--notes` is where to start with a program that has no notes yet. It writes a copy in which it has added the notes it can guess, and lists them:
+
+```
+old.c:4: after v: COUNT(n)
+old.c:9: after ): OWNED OPT COUNT(n)
+```
+
+It goes by the loops around an index, by the functions that a pointer is given to, and by what a function returns. It does this for functions in the file itself,
+not in its headers, and not for the members of a struct. These are guesses, but a wrong one is no risk: `crust` checks them like notes that you wrote, and then
+refuses the program or stops it.
+
+This was measured on 407 C files from TheAlgorithms/C, cJSON and inih that `crust` refused without notes. With only the guessed notes it accepts 127 of them.
+61 of those are programs that could be run and compared. 57 do the same as before. Four stop: two read outside their array in plain C too, and for two the guess was too short.
 
 On macOS `gcc` is really Clang, which does not work here. Run `brew install gcc`, and put a link called `gcc` to it first in `PATH`.
 
@@ -62,7 +79,8 @@ python tests2.py
 python tests3.py                        threads
 python tests4.py                        the command: several files, flags
 python tests5.py                        qsort, strtok, memchr, strtod, div, and the order inside an expression
-python tests6.py                        lists of pointers
+python tests6.py                        lists of pointers, and the address of a pointer
+python tests7.py                        the notes that --notes guesses
 python broken.py 60 1                   programs that are wrong: the right errors, and never a crash
 python stress.py                        sleeping threads, many times
 python attack.py 60 1                   breaks programs at random; what still builds may never touch wrong memory (Windows, Linux)

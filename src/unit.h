@@ -65,7 +65,13 @@ static void vectors(struct reader *r, const struct map *done, struct ints *error
 }
 static void note_error(struct reader *r, struct ints *errors, int why, const char *where TEXT, int fn)
 {
-    r->msg.n = 0; put(&r->msg, word(&r->names, why)); put(&r->msg, "  ["); put(&r->msg, where); put(&r->msg, word(&r->names, fn)); put(&r->msg, "]");
+    static const char hidden[] = ".an entry of the list";      /* p.<entry> is p */
+    struct text w = {0};
+    put(&w, word(&r->names, why));
+    r->msg.n = 0;
+    for (size_t i = 0; i < w.n;) { if (stands(w.v, w.n, i, hidden)) i += sizeof hidden - 1; else { text_add(&r->msg, w.v[i]); i++; } }
+    free(w.v);
+    put(&r->msg, "  ["); put(&r->msg, where); put(&r->msg, word(&r->names, fn)); put(&r->msg, "]");
     int e = name_of(&r->names, &r->msg); ints_add(errors, e);
 }
 static int one_function(struct reader *r, int f)      /* the function number f as it is written out; 0 and r->bad: it was refused */

@@ -207,7 +207,8 @@ static void entry(struct reader *r, int e, int whole)      /* whole: the place i
     }
     int in = n.k == E_PAR ? whole : n.k == E_UN && n.s == W_AND || n.k == E_MEM && n.s == W_ENTRY;
     for (int i = 0, k; !r->bad && (k = kid(r, e, i)) >= 0; i++) entry(r, k, in);
-    if (r->bad || whole || n.k != E_AT && !(n.k == E_UN && n.s == W_MUL) || !is_entry(r, e)) return;
+    if (n.k == E_SIZEE) entry(r, n.a, 1);
+    if (r->bad || whole || n.k != E_AT && n.k != E_ID && !(n.k == E_UN && n.s == W_MUL) || !is_entry(r, e)) return;
     int place = make(r, n);
     r->nodes.v[e] = (struct node){.k = E_MEM, .s = W_ENTRY, .a = place};
 }
@@ -228,11 +229,43 @@ static void entries_in(struct reader *r, int s)
     if (n.k == S_BLOCK || n.k == S_FOR) scope_close(r);
     r->deep--;
 }
+/* char *p; make(&p): p has the type that make() says, also a struct with one member. So its name stands for p.<entry>, and &p is the address of the struct. */
+static int led_to(struct reader *r, int t)      /* t is a pointer to one entry: the type of that, or 0 */
+{
+    struct type y = ty(r, real(r, t));
+    return y.k == Y_PTR && is_entry_type(r, y.to) && !ty(r, real(r, y.to)).fixed ? struct_type_of(r, y.to) : 0;
+}
+static void addressed_as(struct reader *r, int e, int t, struct map *out)      /* e goes to something of the type t */
+{
+    struct node n = snd(r, e); int v = n.k == E_UN && n.s == W_AND ? id_of(r, n.a) : 0, to = v ? led_to(r, t) : 0;
+    if (to && !map_has(out, v)) map_set(out, v, to);
+}
+static void addressed(struct reader *r, int s)
+{
+    struct ints all = {0}; struct map out = {0};
+    walk(r, s, &all);
+    for (size_t i = 0; i < all.n && !r->bad; i++) {
+        struct node n = nd(r, all.v[i]); int f = n.k == E_CALL ? map_get(&r->fn, id_of(r, n.a)) : -1;
+        if (n.k == S_VAR && n.a) addressed_as(r, n.a, n.t, &out);
+        struct type y = ty(r, f < 0 ? 0 : r->fns.v[f].t);
+        for (int k = 0; f >= 0 && k < n.n && k * 2 < y.nparams; k++) addressed_as(r, arg(r, n, k), r->kids.v[y.params + k * 2 + 1], &out);
+    }
+    for (size_t i = 0; i < all.n && out.p.n && !r->bad; i++) {
+        struct node n = nd(r, all.v[i]); int to = n.k == S_VAR ? map_get(&out, n.s) : -1;
+        if (to <= 0 || real_kind(r, n.t) != Y_PTR || noted(r, n.t, W_STATIC)) continue;
+        struct type a = ty(r, real(r, n.t)), b = ty(r, map_get(&r->entries, ty(r, to).text));
+        if (!same_type(r, a.to, b.to)) continue;      /* said when it is written out */
+        int init = n.a ? in_braces(r, E_INIT, 0, n.a) : 0;
+        r->nodes.v[all.v[i]].t = to; r->nodes.v[all.v[i]].a = init;
+    }
+    free(all.v); map_free(out);
+}
 static void entries(struct reader *r, int f, int s)      /* the body s of the function number f. What is looked at now keeps its names */
 {
     struct ints names = TAKE(r->scope), blocks = TAKE(r->blocks); struct type y = ty(r, r->fns.v[f].t);
     scope_open(r);
     for (int i = 0; i < y.nparams; i += 2) scope_add(r, r->kids.v[y.params + i], r->kids.v[y.params + i + 1]);
+    addressed(r, s);
     entries_in(r, s);
     free(r->scope.v); free(r->blocks.v);
     r->scope = names; r->blocks = blocks;

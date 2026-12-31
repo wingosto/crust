@@ -7,6 +7,7 @@ Normal C plus notes. Notes are macros from `notes.h` that expand to nothing in a
     crust program.c --check               only say what is wrong, and which checks stay
     crust one.c -c -o one.o               one file of a program that is built in another way
     crust program.c --emit -o safe.c      the C with its checks, as GCC gets it
+    crust old.c --notes -o new.c          a copy with the notes that crust can guess: a start for a program without notes
 
 It works as in Rust:
 
@@ -36,6 +37,8 @@ It works as in Rust:
 
 `BELOW(n)` is short for `WITH(x < n)`. `GROWS`, `FACT`, `EACH` and some others needed a slow solver, which `crust` no longer
 has: using one is an error that says so. `ENDS` is left over too: a function with it cannot be called.
+
+The notes of a function can be in the header, at its definition, or in both if they are the same.
 
 `COUNT` and `GIVES` on a function are checked where it returns, and the caller goes by them. So they cannot use a parameter
 that the function changes. An argument that the call itself may change is read once, before the call.
@@ -91,6 +94,8 @@ const char *last OWNED = TAKE(l->v[n]);
 - Every entry follows the rules of a pointer in a struct. It can be `OWNED`, `OPT`, `TEXT` and `COUNT(8)`: a `COUNT` has to be a fixed number here. For rows of
   different lengths, make a list of structs with a pointer and a length.
 - It works for arrays too, `struct node *OWNED OPT child[4];`, and for a pointer that a function fills in: `void make(const char *OWNED OPT TEXT *out)`, called with `&l->v[i]`.
+- The address of a local pointer goes to such a function too: `const char *s = NULL; make(&s);`. The local then follows what the note of the function says, so
+  here `s` owns its text. This does not work for a parameter: copy it to a local first.
 - A list of borrowed pointers has a note as well: `int *OPT v[2]`, or `const char *TEXT days[] = {"mon", "tue"}`.
 - Freeing the list does not free what is in it, as in C: free the entries first. Forgetting that is a leak, not an error.
 - A function that only reads the list takes `const char *OWNED OPT TEXT const *v COUNT(n)`. The comparison function of `qsort` casts to the same.
@@ -211,7 +216,7 @@ push(&l, 5);
 
 ## Safe code that is refused today
 
-`pthread_create` and `CreateThread` (use `parallel()`), `goto` backwards, arrays of pointers without notes that change, the address of a local pointer (`&p`), borrowed pointers in globals, arrays whose size is not
+`pthread_create` and `CreateThread` (use `parallel()`), `goto` backwards, arrays of pointers without notes that change, the address of a pointer (`&p`) for a function that does not say what it leads to, a function that returns `"text"`, borrowed pointers in globals, arrays whose size is not
 constant, structs with a flexible array at the end, unions without `WHEN`, `bsearch` and functions of your own that take `void *`,
 a borrowed pointer to something that may end in the list of an array (`struct s a[1] = {{&x}};`: start with `{0}`, then `a[0] = (struct s){&x};`),
 a whole struct with pointers as one value in the list of an array or a global (`struct s a[1] = {b};`: use `a[0] = b;`),

@@ -3,7 +3,6 @@ t.c:2: __d: a name that the tool uses itself
 t.c:2: a_: a name that the tool uses itself
 t.c:2: b__c: a name that the tool uses itself
 t.c:3: noted2 names its parameters differently in the header  [not read]
-t.c:3: notes for noted3 in two places  [not read]
 t.c:4: expected a type, found '['  [not read]
 t.c:4: expected a type, found '__sum__'  [not read]
 t.c:4: the attribute noreturn: GCC would believe it without proof

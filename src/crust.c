@@ -10,6 +10,7 @@
 #include "unit.h"
 #include "parallel.h"
 #include "facts.h"
+#include "suggest.h"
 #include <time.h>
 
 static const char USAGE[] =
@@ -17,7 +18,8 @@ static const char USAGE[] =
     "    crust a.c b.c -o program [gcc flags]      build\n"
     "    crust a.c -c -o a.o                       one file of a program that is built in another way\n"
     "    crust a.c --check                         only say what is wrong and which checks stay\n"
-    "    crust a.c --emit -o safe.c                the C with its checks, as GCC gets it\n";
+    "    crust a.c --emit -o safe.c                the C with its checks, as GCC gets it\n"
+    "    crust a.c --notes -o b.c                  a copy with the notes that crust guesses, to go on from\n";
 /* max-inline: the checks make a function look bigger than it is, and -O2 would leave small ones out of line; 30 is what -O3 has */
 /* ivopts: GCC 16.1 can delete a bounds check there, see prover/gcc_ivopts_bug.c */
 static const char *const SAFE[] = {"-fwrapv", "-fno-strict-aliasing", "-ftrivial-auto-var-init=zero", "-fno-delete-null-pointer-checks", "-fno-aggressive-loop-optimizations", "-fno-ivopts", "--param=max-inline-insns-auto=30", "-fsanitize=float-cast-overflow,bool", "-fsanitize-trap=float-cast-overflow,bool",
@@ -98,7 +100,7 @@ struct driver {
     struct facts_of w;                /* what is known of all files, and the words */
     struct ints files, flags, link;   /* words. A flag that belongs to the one before it, as after -I, has 1 in `second` */
     struct ints second;
-    int dir, include, out, check, emit, given;      /* words, 0: none. given: a file that is preprocessed already: GCC is not needed */
+    int dir, include, out, check, emit, given, notes;      /* words, 0: none. given: a file that is preprocessed already: GCC is not needed */
     struct text safe;                 /* what --emit writes */
 };
 static int temp_path(struct driver *d, int i, const char *end TEXT)
@@ -193,7 +195,7 @@ static int why_text(struct reader *r, int key, struct text *t)
 {
     static const struct reason all[] = {
         {"par", "two jobs lead to the same memory, and one of them can write it"}, {"call", "a call through a null function pointer"}, {"over", "text written over itself"}, {"fits", "the text does not fit"}, {"at", "index out of bounds, or a null pointer"}, {"amp", "pointer past the end"}, {"add", "pointer past the end"},
-        {"whole", "null pointer"}, {"when", "WHEN does not hold"}, {"div", "division by zero, or a shift too far"}, {"post", "more than ATMOST"}, {"setmax", "more than ATMOST"}, {"fitmax", "more than ATMOST"}, {"fit", "fewer elements than COUNT says"},
+        {"whole", "null pointer"}, {"when", "WHEN does not hold"}, {"div", "division by zero, or a shift too far"}, {"post", "more than ATMOST"}, {"setmax", "more than ATMOST"}, {"fitmax", "more than ATMOST"}, {"fit", "fewer elements than COUNT says, or a null pointer"},
         {"arg", "fewer elements than the function needs, or a null pointer"}, {"with", "WITH does not hold"}, {"value", "a number that this function does not allow"}, {"below", "BELOW does not hold"}, {"gives", "GIVES does not hold"}, {"retlen", "returns fewer elements than COUNT says, or null"}, {"str", "text without a zero at its end"}};
     for (size_t i = 0; i < COUNT_OF(all); i++) if (!strcmp(all[i].key, say(r, key))) { put(t, all[i].why); return 1; }
     put(t, "the end of a function that never returns");
@@ -523,6 +525,7 @@ static int arguments(struct driver *d, const struct ints *args)      /* 0: somet
         if (!strcmp(s, "-o")) { d->out = next; i++; }
         else if (!strcmp(s, "--check")) d->check = 1;
         else if (!strcmp(s, "--emit")) d->emit = 1;
+        else if (!strcmp(s, "--notes")) d->notes = 1;
         else if (has_start(s, "--")) { printf("unknown: %s\n", s); return 0; }
         else if (!strcmp(s, "-I")) { if (more) { add_flag(d, w, 0); add_flag(d, next, 1); } i++; }
         else if (!strcmp(s, "-c") || has_start(s, "-l") || has_start(s, "-L") || ends(s, ".o") || ends(s, ".a")) { objects |= !strcmp(s, "-c"); ints_add(&d->link, w); }
@@ -530,7 +533,7 @@ static int arguments(struct driver *d, const struct ints *args)      /* 0: somet
         else if (has_start(s, "-") && flag_ok(s)) { level |= has_start(s, "-O"); standard |= has_start(s, "-std"); add_flag(d, w, 0); }
         else { printf("ERROR the flag %s is not allowed: it could change what the code means\n", s); return 0; }
     }
-    if (!d->files.n || !d->out && !d->check || objects && d->files.n > 1 || d->emit && (d->files.n > 1 || !d->out) || d->given && !d->emit) { fputs(USAGE, stdout); return 0; }
+    if (!d->files.n || !d->out && !d->check && !d->notes || d->notes && (d->files.n > 1 || d->given || d->check || d->emit || d->out && d->files.n && !strcmp(str(d, d->out), str(d, d->files.v[0]))) || objects && d->files.n > 1 || d->emit && (d->files.n > 1 || !d->out) || d->given && !d->emit) { fputs(USAGE, stdout); return 0; }
     if (!level) flag(d, "-O3");
     if (!standard) flag(d, "-std=gnu17");
     return 1;
@@ -549,6 +552,77 @@ static int report(struct driver *d, const struct ints *bad, const struct ints *l
     putchar('\n');
     return 0;
 }
+/* ---- --notes */
+static int same_word(const char *s COUNT(n), size_t n, size_t i, const char *w TEXT)      /* w is at i, and is a whole word there */
+{
+    size_t m = strlen(w);
+    if (!stands(s, n, i, w)) return 0;
+    return !is_word(w[0]) || (!i || !is_word(s[i - 1])) && (i + m >= n || !is_word(s[i + m]));
+}
+static int around(const struct reader *r, const struct text *src, size_t from, size_t to, size_t i)      /* the words before and after are those of the token i too */
+{
+    const char *a = i ? word(&r->names, r->t.v[i - 1].v) : "", *b = i + 1 < r->t.n ? word(&r->names, r->t.v[i + 1].v) : ""; size_t n = strlen(a);
+    while (from && is_space(src->v[from - 1])) from--;
+    while (to < src->n && is_space(src->v[to])) to++;
+    return from >= n && same_word(src->v, src->n, from - n, a) && (!b[0] || same_word(src->v, src->n, to, b));
+}
+static size_t in_source(const struct reader *r, const struct text *src, int tok)      /* where the token ends in the user's file; 0: it cannot be told, as in a macro */
+{
+    struct tok k = r->t.v[tok]; const char *w = word(&r->names, k.v); int which = 0, all = 0, seen = 0, line = 1; size_t at = 0, found = 0;
+    for (size_t i = 0; i < r->t.n; i++) if (r->t.v[i].line == k.line && r->t.v[i].file == k.file && r->t.v[i].v == k.v && (!i || r->t.v[i - 1].v == r->t.v[tok - (tok > 0)].v) && (i + 1 == r->t.n || (size_t)tok + 1 == r->t.n || r->t.v[i + 1].v == r->t.v[tok + 1].v)) { all++; if (i <= (size_t)tok) which++; }
+    while (at < src->n && line < k.line) { if (src->v[at] == '\n') line++; at++; }
+    for (; at < src->n && src->v[at] != '\n'; at++) if (same_word(src->v, src->n, at, w) && around(r, src, at, at + strlen(w), (size_t)tok)) { seen++; if (seen == which) found = at + strlen(w); }
+    return line == k.line && seen == all ? found : 0;
+}
+static void no_comments(struct text *t)      /* spaces in their place */
+{
+    for (size_t i = 0; i < t->n;) {
+        size_t end = i; int lines = i + 1 < t->n && t->v[i] == '/' && t->v[i + 1] == '/';
+        if (lines) while (end < t->n && t->v[end] != '\n') end++;
+        else if (i + 1 < t->n && t->v[i] == '/' && t->v[i + 1] == '*') { end = i + 2; while (end < t->n && !(end > i + 2 && t->v[end - 1] == '*' && t->v[end] == '/')) end++; end += end < t->n; }
+        if (end == i) { struct piece p = piece(t->v, t->n, i); i = p.end; continue; }
+        for (; i < end; i++) if (t->v[i] != '\n') t->v[i] = ' ';
+    }
+}
+static int write_notes(struct driver *d)      /* the user's file, with the notes that suggest.h finds */
+{
+    struct text x = {0}, src = {0}, bare = {0}, out = {0}; struct reader r = {0}; struct edits all = {0}; struct ints ends_at = {0}; int path = d->files.v[0], bad = 0, put_in = 0;
+    int at = temp_path(d, 0, ".i");
+    read_text(d, at, &x); read_text(d, path, &src);
+    put_n(&bare, src.v, src.n); no_comments(&bare);
+    begin(&r); put_n(&r.text, x.v, x.n); split(&r, &x); promises(&r); top(&r);
+    if (r.bad) { printf("ERROR %s\n", r.msg.n ? "this file cannot be read: see crust --check" : "this file cannot be read"); bad = 1; }
+    else suggest(&r, &all);
+    int file = short_path(&d->w, path);
+    for (size_t i = 0; i < all.n; i++) {
+        struct tok k = r.t.v[all.v[i].tok]; size_t e = !strcmp(say(&r, k.file), str(d, file)) ? in_source(&r, &bare, all.v[i].tok) : 0;
+        ints_add(&ends_at, (int)e);
+        printf("%s:%d: after %s:%s%s\n", say(&r, k.file), k.line, say(&r, k.v), say(&r, all.v[i].words), e ? "" : "      (not written: this place is made by a macro or is in another file)");
+        put_in += e > 0;
+    }
+    if (!bad && d->out) {
+        if (put_in && !contains(src.v, src.n, "notes.h")) put(&out, "#include \"notes.h\"\n");
+        for (size_t i = 0; i <= src.n; i++) {
+            for (size_t k = 0; k < all.n; k++) if (ends_at.v[k] > 0 && (size_t)ends_at.v[k] == i) put(&out, say(&r, all.v[k].words));
+            if (i < src.n) text_add(&out, src.v[i]);
+        }
+        if (!write_file(str(d, d->out), &out)) { int e = cannot_write(d); printf("ERROR %s\n", str(d, e)); bad = 1; }
+    }
+    if (!bad) printf("%d notes. These are guesses: crust --check says which ones hold, and what is still missing\n", put_in);
+    free(x.v); free(src.v); free(bare.v); free(out.v); free(all.v); free(ends_at.v); owners_clear(&r); reader_free(r);
+    return bad;
+}
+static int only_notes(struct driver *d)
+{
+    struct jobs l = {0};
+    look_over(d, &l, 0); run_all(&l);
+    int e = l.v[0].status, c = l.v[1].status;
+    jobs_free(l);
+    if (!e && !c) return write_notes(d);
+    int x = complaint(d, 0, e ? "_e.err" : "_0.err", "the C compiler says: ", 1500);
+    printf("ERROR %s\n", str(d, x));
+    return 1;
+}
 int main(int argc, char **argv)
 {
     struct driver d = {0}; struct ints bad = {0}, left = {0}; int result = 2;
@@ -559,7 +633,8 @@ int main(int argc, char **argv)
         if (!find_include(&d, argc > 0 ? argv[0] : "crust")) puts("ERROR include/notes.h has to be in the folder of crust, or next to it");
         else if (d.given || make_dir(&d)) {
             flag(&d, "-I"); int at = d.include; add_flag(&d, at, 1);
-            if (d.given || real_gcc(&d)) {
+            if (d.notes) { if (real_gcc(&d)) result = only_notes(&d); }
+            else if (d.given || real_gcc(&d)) {
                 struct text run = {0}, p = {0};
                 put(&p, str(&d, d.include)); put(&p, "/parallel_run.h");
                 int file = name_of(&d.w.names, &p);

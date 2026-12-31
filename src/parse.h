@@ -717,11 +717,16 @@ static int has_notes(const struct reader *r, struct type f)      /* a function w
     for (int i = 1; i < f.nparams; i += 2) if (r->types.v[r->kids.v[f.params + i]].nnotes) return 1;
     return 0;
 }
+static int same_fn(struct reader *r, int f, int g);
 static int merged(struct reader *r, int name, int was, int now)      /* the notes in the header count for the function too */
 {
     struct type a = r->types.v[was], b = r->types.v[now];
     if (!has_notes(r, a)) return now;
-    if (has_notes(r, b)) { here(r); put(&r->msg, "notes for "); put(&r->msg, word(&r->names, name)); put(&r->msg, " in two places"); stop(r); return now; }
+    if (has_notes(r, b)) {      /* twice is fine if they say the same */
+        int again = same_fn(r, was, now);
+        if (!again && !r->bad) { here(r); put(&r->msg, "the notes of "); put(&r->msg, word(&r->names, name)); put(&r->msg, " are not the same as where it was declared before"); stop(r); }
+        return now;
+    }
     int same = a.nparams == b.nparams;
     for (int i = 0; same && i < a.nparams; i += 2) same = r->kids.v[a.params + i] == r->kids.v[b.params + i];
     if (!same) { here(r); put(&r->msg, word(&r->names, name)); put(&r->msg, " names its parameters differently in the header"); stop(r); return now; }

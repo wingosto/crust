@@ -74,5 +74,67 @@ B = {
 'pop_borrowed': (H + 'static int *pop(int *p) OWNED { return p; }\nint main(int argc, char **argv) { (void)argv; (void)argc; int *v[1] = {0}; int *q OWNED = pop(&argc); free(q); (void)v; return 0; }\n', ''),
 'pop_keep': (H + N + 'static const char *pop(names *l) OWNED OPT TEXT { return l->n ? l->v[l->n - 1] : NULL; }\nint main(int argc, char **argv) { (void)argv; (void)argc; names l = {0}; add(&l, "a"); const char *q OWNED = pop(&l); if (q) puts(q); free(q); drop(l); return 0; }\n', ''),
 }
+# free((char *)p) of a const char *p
+C_ = lambda b: H + 'struct s { const char *v OWNED OPT TEXT; };\nint main(int argc, char **argv) { (void)argv; (void)argc; ' + b + ' return 0; }\n'
+G.update({
+'c_own': C_('const char *s OWNED = strdup("a"); if (s) puts(s); free((char *)s);'),
+'c_local': C_('const char *s = strdup("a"); if (s) puts(s); free((void *)(char *)s);'),
+'c_member': C_('struct s x = {strdup("a")}; if (x.v) puts(x.v); free((char *)x.v);'),
+'c_take': C_('struct s x = {strdup("a")}; free((char *)TAKE(x.v)); if (!x.v) puts("gone");'),
+'c_param': H + 'static void drop(const char *s OWNED OPT) { free((void *)s); }\nint main(void) { drop(strdup("a")); puts("x"); return 0; }\n',
+})
+B.update({
+'c_twice': (C_('const char *s = strdup("a"); free((char *)s); free((char *)s);'), 'is used'),
+'c_after': (C_('const char *s = strdup("a"); free((char *)s); if (s) puts(s);'), 'is used'),
+'c_after2': (C_('struct s x = {strdup("a")}; free((char *)x.v); if (x.v) puts(x.v);'), 'is used'),
+'c_lent': (H + 'static void drop(const char *s TEXT) { free((char *)s); }\nint main(void) { drop("a"); return 0; }\n', ''),
+'c_lit': (C_('const char *s = "a"; free((char *)s);'), ''),
+'c_lit2': (C_('free((char *)"a");'), ''),
+'c_num': (C_('free((char *)(size_t)argc);'), ''),
+'c_num2': (C_('size_t n = 16; free((char *)n);'), ''),
+'c_inner': (C_('const char *s = strdup("ab"); if (s) { const char *q = &s[1]; free((char *)q); }'), ''),
+'c_arr': (C_('char a[4] = "abc"; free((char *)a);'), ''),
+'c_const': (C_('struct s y = {strdup("a")}; const struct s *p = &y; free((char *)p->v); if (y.v) puts(y.v);'), 'only borrowed'),
+'c_moved': (C_('struct s y = {strdup("a")}; const struct s x = y; free((char *)x.v); if (y.v) puts(y.v);'), 'was moved'),
+})
+# the address of a local pointer: make(&p)
+M=lambda b,g='':H+g+'int main(int argc, char **argv) { (void)argc; (void)argv; '+b+' return 0; }\n'
+MK='static int make(const char *OWNED OPT TEXT *out, int k) { *out = k ? strdup("made") : NULL; return *out != 0; }\n'
+MP='struct p { int k; };\nstatic int mk(struct p *OWNED OPT *out, int k) { struct p *q OWNED = calloc(1, sizeof *q); if (!q) return 0; q->k = k; *out = q; return 1; }\n'
+G.update({
+'a_text':M('const char *s = NULL; if (make(&s, 1) && s) puts(s); free(s);',MK),
+'a_bare':M('const char *s; if (!make(&s, 1)) return 1; if (s) printf("%s %zu", s, strlen(s)); free(s);',MK),
+'a_node':M('struct p *p = NULL; if (!mk(&p, 7)) return 1; p->k++; if (p) printf("%d", p->k); free(p);',MP),
+'a_owned':M('struct p *p OWNED = NULL; mk(&p, 7); if (p) printf("%d", p->k); free(p); p = NULL; mk(&p, 8); if (p) printf("%d", p->k); free(p);',MP),
+'a_buf':M('int *OPT v = 0; if (get(&v) && v) printf("%d", v[3]); free(v);','static int get(int *OWNED OPT COUNT(4) *out) { *out = calloc(4, sizeof(int)); if (!*out) return 0; (*out)[3] = 9; return 1; }\n'),
+'a_free':M('const char *s = strdup("a"); if (s) puts(s); drop(&s); printf("%d", s == NULL);','static void drop(const char *OWNED OPT TEXT *p) { free(TAKE(*p)); }\n'),
+'a_via':M('const char *s = NULL; twice(&s); if (s) puts(s); free(s);',MK+'static void twice(const char *OWNED OPT TEXT *o) { make(o, 0); if (!*o) make(o, 1); }\n'),
+'a_local':M('const char *s = NULL; const char *OWNED OPT TEXT *q = &s; *q = strdup("z"); if (s) puts(s); free(s);'),
+'a_size':M('struct p *p = NULL; mk(&p, 1); printf("%d", (int)(sizeof *p + sizeof p)); if (p) { struct p c = *p; printf("%d", c.k); } free(p);',MP),
+'a_loop':M('for (int i = 0; i < 3; i++) { struct p *p = NULL; if (mk(&p, i) && p) printf("%d", p->k); free(p); }',MP),
+'a_give':M('struct p *p = NULL; mk(&p, 4); struct p *OWNED OPT v[2] = {0}; v[0] = p; if (v[0]) printf("%d", v[0]->k); free(TAKE(v[0]));',MP),
+'a_ret':M('struct p *q OWNED = f(); if (q) printf("%d", q->k); free(q);',MP+'static struct p *f(void) OWNED OPT { struct p *p = NULL; mk(&p, 6); return p; }\n'),
+'a_list':M('struct p *h = NULL; push(&h, 1); push(&h, 2); for (const struct p *q = h; q; q = q->next) printf("%d", q->k); while (h) { struct p *n OWNED = TAKE(h->next); free(h); h = n; }','struct p { int k; struct p *next OWNED OPT; };\nstatic void push(struct p *OWNED OPT *head, int k) { struct p *q OWNED = calloc(1, sizeof *q); if (!q) abort(); q->k = k; q->next = TAKE(*head); *head = q; }\n'),
+'a_swap':M('const char *a = strdup("a"), *b = strdup("b"); sw(&a, &b); if (a && b) printf("%s%s", a, b); free(a); free(b);','static void sw(const char *OWNED OPT TEXT *x, const char *OWNED OPT TEXT *y) { const char *t OWNED = TAKE(*x); *x = TAKE(*y); *y = t; }\n'),
+})
+B.update({
+'a_stale':(M('const char *s = NULL; make(&s, 1); const char *q = s; make(&s, 1); free(s); if (q) puts(q);',MK),'is used'),
+'a_stale2':(M('const char *s = NULL; make(&s, 1); const char *q = s; drop(&s); if (q) puts(q);',MK+'static void drop(const char *OWNED OPT TEXT *p) { free(TAKE(*p)); }\n'),'is used'),
+'a_uaf':(M('struct p *p = NULL; mk(&p, 1); free(p); printf("%d", p->k);',MP),'is used'),
+'a_double':(M('struct p *p = NULL; mk(&p, 1); free(p); free(p);',MP),'is used'),
+'a_null':(M('struct p *p = NULL; printf("%d", p->k); mk(&p, 1); free(p);',MP),'stopped'),
+'a_same':(M('const char *a = strdup("a"); sw(&a, &a); free(a);','static void sw(const char *OWNED OPT TEXT *x, const char *OWNED OPT TEXT *y) { const char *t OWNED = TAKE(*x); *x = TAKE(*y); *y = t; }\n'),''),
+'a_escape':(M('const char *OWNED OPT TEXT *q = 0; { const char *s = strdup("a"); const char *OWNED OPT TEXT *z = &s; q = z; } if (*q) puts(*q);'),''),
+'a_plain':(M('char *s = 0; f(&s); if (s) puts(s);','static void f(char **o) { (void)o; }\n'),'after its own star'),
+'a_kind':(M('char *s = 0; f(&s); free(s);','static void f(int *OWNED OPT *o) { *o = calloc(1, 4); }\n'),''),
+'a_const':(M('char *s = 0; make(&s, 1); if (s) s[0] = 1; free(s);',MK),''),
+'a_far':(M('int *v = 0; get(&v); if (v) printf("%d", v[argc + 3]); free(v);','static void get(int *OWNED OPT COUNT(4) *out) { *out = calloc(4, sizeof(int)); }\n'),'out of bounds'),
+'a_small':(M('int *v = 0; get(&v); if (v) printf("%d", v[3]); free(v);','static void get(int *OWNED OPT COUNT(4) *out) { *out = calloc(2, sizeof(int)); }\n'),'fewer elements'),
+'a_put_local':(M('const char *s = NULL; char w[4] = "abc"; s = w; make(&s, 1); free(s);',MK),''),
+'a_store':(M('g(argc);',MP+'static struct p *OWNED OPT *keep OPT;\nstatic void g(int k) { struct p *p = NULL; keep = &p; mk(keep, k); }\n'),''),
+'a_moved':(M('struct p *p = NULL; mk(&p, 1); struct p *q OWNED = p; free(q); if (p) printf("%d", p->k);',MP),'is used'),
+'a_param':(M('const char *s = 0; f(s);',MK+'static void f(const char *s TEXT OPT) { make(&s, 1); }\n'),''),
+'a_shadow':(M('struct p *p = NULL; mk(&p, 1); { struct p o = {3}; struct p *q = &o; p = q; } free(p);',MP),''),
+})
 if __name__ == '__main__':
     raise SystemExit(tests5.main(G, B, sys.argv[1:], 0))
