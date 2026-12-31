@@ -61,6 +61,7 @@ static void put_node(struct text *t, struct reader *r, int e, int top)      /* w
         snprintf(b, sizeof b, "%s%llu", x.neg ? "-" : "", x.v); put(t, "("); put_int(t, E_NUM); put(t, " "); put(t, b); put(t, ")");
         return;
     }
+    if (n.k == E_ID && map_has(&r->places, n.s)) { put(t, "(@"); put_int(t, map_get(&r->places, n.s)); put(t, ")"); return; }
     if (!e) { put(t, "-"); return; }
     put(t, "("); put_int(t, n.k); put(t, " "); put_word(t, say(r, n.s));
     if (n.t) { put(t, " "); put_kind(t, r, n.t); }
@@ -83,30 +84,39 @@ static void put_notes(struct text *t, struct reader *r, int x, int all)      /* 
     for (size_t i = 0; i < l.n; i++) { int v = map_get(&m, l.v[i]); put(t, " "); put_word(t, say(r, l.v[i])); if (v) { put(t, "="); put_node(t, r, v, all); } }
     map_free(m); free(l.v);
 }
+static void places(struct reader *r, struct type y)      /* a header may have other names for the parameters: their place counts */
+{
+    map_clear(&r->places);
+    for (int i = 0; i < y.nparams; i += 2) if (r->kids.v[y.params + i]) map_set(&r->places, r->kids.v[y.params + i], i / 2);
+}
 static int signature(struct facts_of *w, struct reader *r, int f)      /* what a caller goes by: the kinds and the notes */
 {
     struct text t = {0}; struct type y = ty(r, f);
+    places(r, y);
     for (int i = 0; i < y.nparams; i += 2) { int q = r->kids.v[y.params + i + 1], x = real(r, q); put_kind(&t, r, x); put_notes(&t, r, q, 0); put(&t, "\3"); }
     int x = real(r, y.to);
     put_kind(&t, r, x); put_notes(&t, r, f, 0);
+    map_clear(&r->places);
     int id = name_of(&w->names, &t);
     free(t.v);
     return id;
 }
-static void put_full(struct facts_of *w, struct text *t, struct reader *r, int x, struct map *tags);
+static void put_full(struct facts_of *w, struct text *t, struct reader *r, int x, int param, struct map *tags);
 static void put_members(struct facts_of *w, struct text *t, struct reader *r, int tag, struct map *tags)
 {
     struct members m = r->shapes.v[shape_of(r, tag)];
-    for (int i = 0; i < m.n; i += 2) { put(t, "\3"); put_word(t, say(r, r->kids.v[m.at + i])); put(t, " "); put_full(w, t, r, r->kids.v[m.at + i + 1], tags); }
+    for (int i = 0; i < m.n; i += 2) { put(t, "\3"); put_word(t, say(r, r->kids.v[m.at + i])); put(t, " "); put_full(w, t, r, r->kids.v[m.at + i + 1], 0, tags); }
 }
-static void put_full(struct facts_of *w, struct text *t, struct reader *r, int x, struct map *tags)
+static void put_full(struct facts_of *w, struct text *t, struct reader *r, int x, int param, struct map *tags)
 {
     int q = real(r, x); struct type y = ty(r, q); struct num n = y.size ? fold(r, y.size) : (struct num){0};
-    put(t, "\1"); if (y.k) put(t, kind_name(y.k)); else put(t, "init"); put(t, "\3"); put_int(t, y.fixed); put(t, "\3");
+    struct map outer = {0};
+    if (y.k == Y_FN) { outer = TAKE(r->places); places(r, y); }
+    put(t, "\1"); if (y.k) put(t, kind_name(y.k)); else put(t, "init"); put(t, "\3"); put_int(t, y.fixed && !param); put(t, "\3");      /* const int n is int n to who calls */
     if (n.ok) { char b[40]; snprintf(b, sizeof b, "%s%llu", n.neg ? "-" : "", n.v); put(t, b); } else if (y.size) put_node(t, r, y.size, 1);
     put(t, "\3"); put_notes(t, r, x, 1); put(t, "\3");
-    if (y.k == Y_PTR || y.k == Y_ARR || y.k == Y_FUNC) put_full(w, t, r, y.to, tags);
-    else if (y.k == Y_FN) { for (int i = 0; i < y.nparams; i += 2) { put_full(w, t, r, r->kids.v[y.params + i + 1], tags); put(t, "\3"); } put_full(w, t, r, y.to, tags); }
+    if (y.k == Y_PTR || y.k == Y_ARR || y.k == Y_FUNC) put_full(w, t, r, y.to, 0, tags);
+    else if (y.k == Y_FN) { for (int i = 0; i < y.nparams; i += 2) { put_full(w, t, r, r->kids.v[y.params + i + 1], 1, tags); put(t, "\3"); } put_full(w, t, r, y.to, 0, tags); }
     else if ((y.k == Y_STRUCT || y.k == Y_UNION) && shape_of(r, y.text) >= 0) {
         if (*say(r, y.text) == 60) { put(t, "<>"); put_members(w, t, r, y.text, tags); }
         else {
@@ -122,11 +132,12 @@ static void put_full(struct facts_of *w, struct text *t, struct reader *r, int x
         }
     } else put_word(t, say(r, y.text));
     put(t, "\2");
+    if (y.k == Y_FN) { struct map in = TAKE(r->places); map_free(in); r->places = outer; }
 }
 static void add_form(struct facts_of *w, struct reader *r, int file, int kind, int name, int x)
 {
     struct text t = {0}; struct map tags = {0};
-    put_full(w, &t, r, x, &tags);
+    put_full(w, &t, r, x, 0, &tags);
     int form = name_of(&w->names, &t), at = ints_add(&w->tags, (int)tags.p.n);
     for (size_t i = 0; i < tags.p.n; i++) { int g = name_text(&w->names, say(r, tags.p.v[i].k)), v = tags.p.v[i].v; ints_add(&w->tags, g); ints_add(&w->tags, v); }
     fact(w, (struct fact){file, kind, name, form, at});

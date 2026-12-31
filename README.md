@@ -65,14 +65,15 @@ If `-o` names a folder and not a `.c` file, the copies go there, together with t
 What one file shows counts for the others: a function in a header gets its notes there too. `crust` never writes over your files, nor over any other file that is there already.
 
 It goes by the loops around an index, by the functions that a pointer is given to, by what a function returns, and for the members of a struct by what is put
-in them, freed and compared with NULL. It writes no notes for globals and locals, and none in a header where a parameter has no name or another one than in the function: it says so there.
+in them, freed and compared with NULL. A function may return what it made (`OWNED`), a part of a parameter (`FROM(list)`), or something that is always there, such as a global or fixed text (`FROM(0)`).
+In a header the notes use the names that the parameters have there. A parameter without a name gets one if a note needs it. There are no notes for globals and locals.
 
 Notes are not always enough. Where a program changes a pointer in a struct and later, after other things, its length, or gives away what a struct owns without `TAKE`,
 the code itself has to change. `crust new.c --check` says where. These are guesses, but a wrong one is no risk: `crust` checks them like notes that you wrote, and then
 refuses the program or stops it.
 
-This was measured on 407 C files from TheAlgorithms/C, cJSON and inih that `crust` refused without notes. With only the guessed notes it accepts 128 of them.
-62 of those are programs that could be run and compared. 58 do the same as before. Four stop: two read outside their array in plain C too, and for two the guess was too short.
+This was measured on 407 C files from TheAlgorithms/C, cJSON and inih that `crust` refused without notes. With only the guessed notes it accepts 134 of them.
+63 of those are programs that could be run and compared. 59 do the same as before. Four stop: two read outside their array in plain C too, and for two the guess was too short.
 
 On macOS `gcc` is really Clang, which does not work here. Run `brew install gcc`, and put a link called `gcc` to it first in `PATH`.
 

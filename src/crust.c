@@ -711,6 +711,13 @@ static int find_notes(struct driver *d, int i, struct copies *l, struct founds *
     owners_clear(&a); reader_free(a); owners_clear(&r); reader_free(r);
     return more;
 }
+static int rank(const char *s TEXT)      /* what comes first of several things in one place: a name, then OWNED */
+{
+    static const char *const notes[] = {" OPT", " TEXT", " COUNT(", " FROM(", " INTO("};
+    if (!strcmp(s, " OWNED") || !strncmp(s, " OWNED ", 7)) return 1;
+    for (int i = 0; i < 5; i++) if (!strncmp(s, notes[i], strlen(notes[i]))) return 2;
+    return s[0] == ' ' ? 0 : 2;
+}
 static int noted_copy(struct driver *d, struct copies *l, const struct founds *all, int path, int out)      /* writes one file with its notes */
 {
     struct text t = {0}; size_t c = copy_of(d, l, path); int any = 0;
@@ -721,9 +728,9 @@ static int noted_copy(struct driver *d, struct copies *l, const struct founds *a
     for (size_t k = 0; k < all->n; k++) {
         struct found f = all->v[k];
         if (f.path != path || !f.at || !f.words) continue;
-        int first = !strcmp(str(d, f.words), " OWNED");      /* OWNED OPT, not OPT OWNED */
+        int mine = rank(str(d, f.words));      /* OWNED OPT, not OPT OWNED */
         inserts_add(&in, (struct insert){f.at, f.words});
-        for (size_t j = in.n - 1; j && (in.v[j].at < in.v[j - 1].at || first && in.v[j].at == in.v[j - 1].at); j--) { struct insert x = in.v[j]; in.v[j] = in.v[j - 1]; in.v[j - 1] = x; }
+        for (size_t j = in.n - 1; j && (in.v[j].at < in.v[j - 1].at || in.v[j].at == in.v[j - 1].at && mine < rank(str(d, in.v[j - 1].words))); j--) { struct insert x = in.v[j]; in.v[j] = in.v[j - 1]; in.v[j - 1] = x; }
     }
     size_t k = 0;
     for (size_t i = 0; i <= n; i++) {

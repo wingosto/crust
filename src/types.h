@@ -179,11 +179,17 @@ static int same_notes(const struct reader *r, int a, int b, int f, int g)
     return 1;
 }
 static int same_type(struct reader *r, int a, int b);
+static int same_param(struct reader *r, int a, int b)      /* const int n and int n are the same to who calls it */
+{
+    struct type x = ty(r, real(r, a)), y = ty(r, real(r, b));
+    if (x.k == Y_PTR && y.k == Y_PTR) return same_type(r, x.to, y.to);
+    return x.k == Y_INT && y.k == Y_INT ? x.text == y.text : same_type(r, a, b);
+}
 static int same_fn(struct reader *r, int f, int g)      /* functions with the same types and the same notes */
 {
     struct type x = ty(r, f), y = ty(r, g);
     if (x.nparams != y.nparams || !same_type(r, x.to, y.to) || !same_notes(r, f, g, f, g)) return 0;
-    for (int i = 1; i < x.nparams; i += 2) { int p = r->kids.v[x.params + i], q = r->kids.v[y.params + i]; if (!same_type(r, p, q) || !same_notes(r, p, q, f, g)) return 0; }
+    for (int i = 1; i < x.nparams; i += 2) { int p = r->kids.v[x.params + i], q = r->kids.v[y.params + i]; if (!same_param(r, p, q) || !same_notes(r, p, q, f, g)) return 0; }
     return 1;
 }
 static int same_type(struct reader *r, int a, int b)

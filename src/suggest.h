@@ -225,6 +225,7 @@ static void tested(struct reader *r, struct guess *g, int e, int p, struct uses 
     if (n.k == E_UN || n.s == W_LAND || n.s == W_LOR) { if (is_it(r, g, n.a, p) || n.k == E_BIN && is_it(r, g, n.b, p)) u->null = 1; }
     else if (null(r, n.b) && is_it(r, g, n.a, p) || null(r, n.a) && is_it(r, g, n.b, p)) u->null = 1;
 }
+static int own_code(const struct reader *r, int f) { int k = map_get(&r->fn, f); return k >= 0 && r->fns.v[k].body && !r->t.v[r->fns.v[k].tok].sys; }
 static void passed_on(struct reader *r, struct guess *g, struct node n, int p, struct uses *u)      /* a call */
 {
     int f = id_of(r, n.a), t = type_of_fn(r, f), prints = flags_of(f) & FORMATF; struct type y = ty(r, t);
@@ -236,6 +237,7 @@ static void passed_on(struct reader *r, struct guess *g, struct node n, int p, s
         if (prints) { u->text = 1; continue; }
         if (i * 2 >= y.nparams) continue;
         int q = r->kids.v[y.params + i * 2 + 1], c = with_type(r, q, W_COUNT);
+        if (g->mem && noted(r, q, W_OPT) && own_code(r, f)) u->null = 1;      /* find(t->next): the end of the list is NULL */
         if (noted(r, q, W_TEXT)) { u->text = 1; continue; }
         if (c <= 0 || real_kind(r, q) != Y_PTR || real_kind(r, to_of(r, q)) == Y_VOID) continue;
         struct map m = {0};
@@ -373,11 +375,26 @@ static void say_so(struct reader *r, struct edits *out, size_t tok, const struct
     for (size_t i = 0; i < out->n; i++) if (out->v[i].tok == (int)tok && out->v[i].words == w) return;
     edits_add(out, (struct edit){(int)tok, w});
 }
-static int same_names(const struct reader *r, struct type a, struct type b)
+static void renamed(const struct reader *r, struct type a, struct type b, const struct text *t, struct text *out, struct ints *nameless)      /* the notes t with the names of b for the parameters of a. nameless: which of them have no name there */
 {
-    if (a.nparams != b.nparams) return 0;
-    for (int i = 0; i < a.nparams; i += 2) if (r->kids.v[a.params + i] != r->kids.v[b.params + i]) return 0;
-    return 1;
+    for (size_t i = 0; i < t->n;) {
+        struct text w = {0}; int to = 0, is = 0;
+        while (i < t->n && (is_letter(t->v[i]) || w.n && is_digit(t->v[i]))) { text_add(&w, t->v[i]); i++; }
+        if (!w.n) { text_add(out, t->v[i]); i++; continue; }
+        text_add(&w, 0);
+        for (int k = 0; k < a.nparams && k < b.nparams; k += 2) if (r->kids.v[a.params + k] && !strcmp(say(r, r->kids.v[a.params + k]), w.v)) { is = 1; to = r->kids.v[b.params + k]; if (!to) ints_add(nameless, k); }
+        if (is && to) put(out, say(r, to)); else put(out, w.v);
+        free(w.v);
+    }
+}
+static size_t end_of(const struct reader *r, size_t list, int nr)      /* the last token of a parameter, by its place */
+{
+    size_t end = closing(r, list);
+    for (size_t i = list + 1; i < end; i++) {
+        if (r->t.v[i].v == W_LPAR || r->t.v[i].v == W_LBRA) i = closing(r, i);
+        if (i + 1 >= end || r->t.v[i + 1].v == W_COMMA) { if (!nr) return i; nr--; i++; }
+    }
+    return 0;
 }
 static void note_at(struct reader *r, struct edits *out, int f, int name, int back, const struct text *t)      /* about a parameter, or the result: name is 0. In the header too: other files only see that */
 {
@@ -386,9 +403,24 @@ static void note_at(struct reader *r, struct edits *out, int f, int name, int ba
     for (size_t i = 0; i + 4 < r->written.n; i += 5) {
         int a = r->written.v[i + 1], to = r->written.v[i + 2], body = r->written.v[i + 4]; struct type q = ty(r, r->written.v[i + 3]); struct tok k = r->t.v[a];
         if (r->written.v[i] != x.name || k.sys || (any ? !has_notes(r, q) : !body && k.file == x.file)) continue;
-        if (!same_names(r, q, y)) { edits_add(out, (struct edit){a, W_NONE}); continue; }
-        size_t l = list_of(r, x.name, a, to), at = !l ? 0 : name ? spot_of(r, l, name, back) : closing(r, l);
-        say_so(r, out, at, t);
+        struct text w = {0}; struct ints nameless = {0}; int nr = 0, fine = 1;
+        while (name && nr < y.nparams && r->kids.v[y.params + nr] != name) nr += 2;
+        if (q.nparams != y.nparams || name && nr >= y.nparams) { edits_add(out, (struct edit){a, W_NONE}); continue; }
+        renamed(r, y, q, t, &w, &nameless);
+        size_t l = list_of(r, x.name, a, to);
+        for (size_t j = 0; j < nameless.n && fine; j++) {      /* f(int *, int): a note about the second needs its name there */
+            int p = nameless.v[j], word = r->kids.v[y.params + p]; size_t e = l ? end_of(r, l, p / 2) : 0; struct text n = {0};
+            for (int z = 0; z < q.nparams; z += 2) if (r->kids.v[q.params + z] == word) fine = 0;
+            if (!e || r->t.v[e].v == W_RBRA || r->t.v[e].v == W_RPAR) fine = 0;
+            if (fine) { put(&n, " "); put(&n, say(r, word)); say_so(r, out, e, &n); }
+            free(n.v);
+        }
+        free(nameless.v);
+        if (!fine) { edits_add(out, (struct edit){a, W_NONE}); free(w.v); continue; }
+        int own = name ? r->kids.v[q.params + nr] : 0;
+        size_t at = !l ? 0 : !name ? closing(r, l) : own ? spot_of(r, l, own, back) : back ? 0 : end_of(r, l, nr / 2);
+        if (at) say_so(r, out, at, &w); else edits_add(out, (struct edit){a, W_NONE});
+        free(w.v);
     }
 }
 static void set_param(struct reader *r, int f, int i, int t)      /* the parameter i now has the type t */
@@ -436,21 +468,55 @@ static int guess_param(struct reader *r, struct guess *g, int i, int last, struc
 }
 
 /* ---- what comes back */
-struct result { int owned, null, from, other, text, e; };
+struct result { int owned, null, from, also, still, other, text, inside, e; };      /* from, also: the parameters that it may be from. still: a global, or written in the program. inside: not always the first element */
+static void from_param(struct result *x, int name)
+{
+    if (!name || x->from == name || x->also == name) return;
+    if (!x->from) x->from = name; else if (!x->also) x->also = name; else x->other = 1;
+}
+static int is_static(const struct reader *r, const struct guess *g, int name)      /* 1: always there. 0: it is gone when the function ends. -1: it is no variable of this function */
+{
+    struct ints all = {0}; int is = -1;
+    walk(r, g->body, &all);
+    for (size_t i = 0; i < all.n; i++) { struct node v = nd(r, all.v[i]); if (v.k == S_VAR && v.s == name) is = is != 0 && noted(r, v.t, W_STATIC); }
+    free(all.v);
+    return is;
+}
+static int global_of(const struct reader *r, const struct guess *g, int name) { return !param_of(r, g, name) && is_static(r, g, name) < 0 && map_has(&r->globals, name) ? map_get(&r->globals, name) : 0; }
+static int still_there(const struct reader *r, const struct guess *g, int name) { return !param_of(r, g, name) && (is_static(r, g, name) == 1 || global_of(r, g, name)); }
+static void came_from(struct reader *r, struct guess *g, int e, struct result *x, int deep);
+static void part_of_it(struct reader *r, struct guess *g, int e, struct result *x, int deep)      /* a member, or an element: from where the whole thing is from */
+{
+    struct result y = {0};
+    came_from(r, g, e, &y, deep);
+    if (y.owned || y.other) { x->other = 1; return; }
+    x->inside = 1;
+    from_param(x, y.from); from_param(x, y.also); x->still |= y.still;
+}
 static void came_from(struct reader *r, struct guess *g, int e, struct result *x, int deep)
 {
     struct node n = snd(r, e);
     while (n.k == E_CAST && !null(r, e)) { e = n.a; n = snd(r, e); }
     if (null(r, e)) { x->null = 1; return; }
-    if (deep > 4) { x->other = 1; return; }
+    if (deep > 12) { x->other = 1; return; }
     if (n.k == E_IF) { came_from(r, g, n.b, x, deep + 1); came_from(r, g, n.c, x, deep + 1); return; }
-    if (n.k == E_BIN && n.s == W_ADD) { came_from(r, g, n.a, x, deep + 1); return; }
-    if (n.k == E_UN && n.s == W_AND) { struct node a = snd(r, n.a); if (a.k == E_AT) came_from(r, g, a.a, x, deep + 1); else x->other = 1; return; }
+    if (n.k == E_BIN && n.s == W_ADD) { x->inside = 1; came_from(r, g, n.a, x, deep + 1); return; }
+    if (n.k == E_UN && n.s == W_AND) { struct node a = snd(r, n.a); if (a.k == E_AT) { x->inside = 1; came_from(r, g, a.a, x, deep + 1); } else if (a.k == E_MEM) part_of_it(r, g, a.a, x, deep + 1); else if (a.k == E_ID && still_there(r, g, a.s)) x->still = 1; else x->other = 1; return; }
+    if (n.k == E_STR) { x->still = 1; return; }
     if (n.k == E_CALL) {
         int f = id_of(r, n.a), t = type_of_fn(r, f);
+        if (f && f == r->fns.v[g->f].name) return;      /* itself: what the other ways out say */
         if (body_of(r, f) || f != W_F_MALLOC && f != W_F_CALLOC && f != W_F_REALLOC) {
             int from = with_type(r, t, W_FROM); struct type y = ty(r, t);
-            for (int i = 0; from > 0 && i < n.n && i * 2 < y.nparams; i++) if (r->kids.v[y.params + i * 2] == id_of(r, from)) { came_from(r, g, arg(r, n, i), x, deep + 1); x->null |= noted(r, t, W_OPT); return; }
+            if (from > 0) {
+                struct map names = {0};
+                names_only(r, from, &names);
+                if (!names.p.n) x->still = 1;
+                for (int i = 0; i < n.n && i * 2 < y.nparams; i++) if (map_has(&names, r->kids.v[y.params + i * 2])) came_from(r, g, arg(r, n, i), x, deep + 1);
+                map_free(names);
+                x->null |= noted(r, t, W_OPT);
+                return;
+            }
             if (t && noted(r, t, W_OWNED)) { x->owned = 1; x->null |= noted(r, t, W_OPT); x->text |= noted(r, t, W_TEXT); } else x->other = 1;
             return;
         }
@@ -461,16 +527,17 @@ static void came_from(struct reader *r, struct guess *g, int e, struct result *x
         else if (m.k != E_SIZET && m.k != E_SIZEE) x->e = size;
         return;
     }
-    if (n.k == E_MEM) {      /* list->first: something that the parameter leads to */
-        struct node a = snd(r, n.a);
-        while (a.k == E_MEM || a.k == E_AT) a = snd(r, a.a);
-        if (a.k == E_ID && (param_of(r, g, a.s) || ints_has(&g->seen, a.s))) { came_from(r, g, n.a, x, deep + 1); return; }
-    }
-    if (n.k == E_AT) { came_from(r, g, n.a, x, deep + 1); return; }
+    if (n.k == E_MEM || n.k == E_AT) { part_of_it(r, g, n.a, x, deep + 1); return; }      /* list->first */
     if (n.k != E_ID) { x->other = 1; return; }
     if (ints_has(&g->seen, n.s)) return;
     ints_add(&g->seen, n.s);
-    if (param_of(r, g, n.s)) { if (x->from && x->from != n.s) x->other = 1; x->from = n.s; return; }
+    if (param_of(r, g, n.s)) { from_param(x, n.s); return; }
+    if (still_there(r, g, n.s)) {
+        int t = global_of(r, g, n.s); struct type y = ty(r, t);
+        if (t && !deep && y.k == Y_ARR) x->e = y.size;
+        x->still = 1;
+        return;
+    }
     struct ints all = {0}; int found = 0;
     walk(r, g->body, &all);
     for (size_t i = 0; i < all.n; i++) {
@@ -492,13 +559,27 @@ static int guess_result(struct reader *r, struct guess *g, struct edits *out)
     for (size_t i = 0; i < all.n; i++) { struct node n = nd(r, all.v[i]); if (n.k == S_RETURN && n.a) { g->seen.n = 0; came_from(r, g, n.a, &x, 0); some = 1; } }
     free(all.v);
     if (x.from) for (int i = 0; i < y.nparams; i += 2) if (r->kids.v[y.params + i] == x.from && noted(r, r->kids.v[y.params + i + 1], W_OWNED)) { x.owned = 1; x.from = 0; x.null |= noted(r, r->kids.v[y.params + i + 1], W_OPT); break; }
-    if (!some || x.other || !x.owned == !x.from) return 0;
+    if (x.owned && x.from && !x.also && !x.still && !x.other) for (int i = 0; i < y.nparams; i += 2) {      /* insert(tree, k): a new one, or what was given. So that has to be owned too */
+        int t = r->kids.v[y.params + i + 1]; struct text w = {0};
+        if (r->kids.v[y.params + i] != x.from || !same(r, t, y.to) || ty(r, to_of(r, t)).fixed || noted(r, t, W_FROM) || noted(r, t, W_GUARDED)) continue;
+        put(&w, " OWNED"); note_at(r, out, g->f, x.from, 0, &w); free(w.v);
+        t = with_note(r, t, W_OWNED, 0); set_param(r, g->f, i, t);
+        f = r->fns.v[g->f]; y = ty(r, f.t); x.from = 0; x.null |= noted(r, t, W_OPT);
+        break;
+    }
+    if (x.null && !x.owned && !x.from) x.still = 1;      /* only ever NULL */
+    if (!some || x.other || !x.owned == !(x.from || x.still) || x.owned && x.also) return 0;
     struct text w = {0}; int t = f.t, ch = is_char(r, to_of(r, y.to));
     if (x.owned) { put(&w, " OWNED"); t = with_note(r, t, W_OWNED, 0); }
-    else { int from = leaf(r, E_ID, x.from); put(&w, " FROM("); put(&w, say(r, x.from)); put(&w, ")"); t = with_note(r, t, W_FROM, from); }
+    else {
+        int from = x.from ? leaf(r, E_ID, x.from) : leaf(r, E_NUM, W_ZERO);
+        put(&w, " FROM("); if (x.from) put(&w, say(r, x.from)); else put(&w, "0");
+        if (x.also) { int b = leaf(r, E_ID, x.also); from = pairs_of(r, E_COMMA, W_COMMA, from, b); put(&w, ", "); put(&w, say(r, x.also)); }
+        put(&w, ")"); t = with_note(r, t, W_FROM, from);
+    }
     if (x.null) { put(&w, " OPT"); t = with_note(r, t, W_OPT, 0); }
     struct limit l = x.e ? exactly(r, g, x.e, 0) : no_limit();
-    if (!x.owned && !ch) for (int i = 0; i < y.nparams; i += 2) if (r->kids.v[y.params + i] == x.from) { int c = with_type(r, r->kids.v[y.params + i + 1], W_COUNT); if (c > 0) l = exactly(r, g, c, 0); }
+    if (!x.owned && !ch && !x.also && !x.still && !x.inside) for (int i = 0; i < y.nparams; i += 2) if (r->kids.v[y.params + i] == x.from) { int c = with_type(r, r->kids.v[y.params + i + 1], W_COUNT); if (c > 0) l = exactly(r, g, c, 0); }
     if (ch) { put(&w, " TEXT"); t = with_note(r, t, W_TEXT, 0); }
     else if (l.ok && (l.e || l.more > 1)) { put(&w, " COUNT("); put_limit(r, &w, l.e, l.more); put(&w, ")"); int c = limit_node(r, l.e, l.more); t = with_note(r, t, W_COUNT, c); }
     note_at(r, out, g->f, 0, 0, &w);

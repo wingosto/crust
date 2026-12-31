@@ -9,6 +9,8 @@ LST = 'struct list { int *v OWNED OPT COUNT(cap); size_t n, cap; };\n'
 W = {
 'two': ({'a.c': N + 'int add(int a, int b); int main(void) { printf("%d\\n", add(2, 3)); return 0; }', 'b.c': 'int add(int a, int b) { return a + b; }'}, 'a.c b.c -o p.exe', ['SAFE'], '5'),
 'three': ({'a.c': N + 'int f(int a); int main(void) { printf("%d\\n", f(2)); return 0; }', 'b.c': 'int g(int a); int f(int a) { return g(a) + 1; }', 'sub/c.c': 'int g(int a) { return a * 10; }'}, 'a.c b.c sub/c.c -o p.exe -O2', ['SAFE'], '21'),
+'swapped': ({'a.c': N + 'int f(const int *v COUNT(n), int n, int m); int main(void) { int a[2] = {1, 2}; printf("%d", f(a, 2, 9)); return 0; }', 'b.c': N + 'int f(const int *v COUNT(n), int m, int n) { return v[n - 1] + m; }'}, 'a.c b.c -o p.exe', ['declared with other notes'], None),
+'renamed': ({'a.c': N + 'int f(const int *v COUNT(size), int size, int); int main(void) { int a[2] = {1, 2}; printf("%d", f(a, 2, 9)); return 0; }', 'b.c': N + 'int f(const int *w COUNT(n), const int n, int m) { return w[n - 1] + m; }'}, 'a.c b.c -o p.exe', ['SAFE'], '11'),
 'missing': ({'a.c': N + 'int add(int a, int b); int main(void) { return add(2, 3); }'}, 'a.c -o p.exe', ['a.c: add() has no source here'], None),
 'trusted': ({'a.c': N + 'int add(int a, int b) UNSAFE; int main(void) { printf("%d\\n", add(2, 3)); return 0; }', 'b.c': 'int add(int a, int b) { return a + b; }'}, 'a.c b.c -o p.exe', ['trusted: add(), used in a.c: UNSAFE', '1 functions are trusted'], '5'),
 'other_notes': ({'a.c': N + 'int sum(int *p COUNT(2)); int main(void) { int a[2] = {1, 2}; return sum(a); }', 'b.c': N + 'int sum(int *p COUNT(20)) { return p[19]; }'}, 'a.c b.c -o p.exe', ['a.c: sum() is declared with other notes than where it is made'], None),
