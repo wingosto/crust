@@ -215,11 +215,38 @@ static const char *kind_name(int k) FROM(0) TEXT
 {
     return k == Y_INT ? "int" : k == Y_VOID ? "void" : k == Y_PTR ? "ptr" : k == Y_ARR ? "arr" : k == Y_STRUCT ? "struct" : k == Y_UNION ? "union" : k == Y_FN ? "fn" : k == Y_NAMED ? "named" : "func";
 }
+static int only_numbers(struct reader *r, int c, struct members m)      /* a note of a member: were it about a part of something, that could change unseen */
+{
+    struct ints all = {0}; int ok = 1;
+    if (c > 0) walk(r, c, &all);
+    for (size_t i = 0; i < all.n && ok; i++) {
+        struct node n = nd(r, all.v[i]);
+        if (n.k == E_MEM || n.k == E_AT || n.k == E_CALL || n.k == E_UN && (n.s == W_MUL || n.s == W_AND)) ok = 0;
+        for (int j = 0; n.k == E_ID && j < m.n; j += 2) if (r->kids.v[m.at + j] == n.s && real_kind(r, r->kids.v[m.at + j + 1]) != Y_INT) ok = 0;
+    }
+    free(all.v);
+    return ok;
+}
+static int sound(struct reader *r, struct members in, struct members m)      /* the notes in a struct m, or in a union in it, are about plain numbers of m */
+{
+    int ok = 1;
+    for (int i = 1; i < in.n && ok; i += 2) {
+        int t = r->kids.v[in.at + i]; struct type u = ty(r, real(r, t));
+        ok = only_numbers(r, with_type(r, t, W_COUNT), m) && only_numbers(r, with_type(r, t, W_K_ATMOST), m) && only_numbers(r, with_type(r, t, W_WHEN), m);
+        if (ok && u.k == Y_UNION) { struct members z = inside_of(r, u.text); for (int j = 1; j < z.n && ok; j += 2) { int q = r->kids.v[z.at + j]; ok = only_numbers(r, with_type(r, q, W_COUNT), m) && only_numbers(r, with_type(r, q, W_WHEN), m); } }
+    }
+    return ok;
+}
 static struct members members(struct reader *r, int t)
 {
     struct members none = {0};
     if (r->bad) return none;
     struct type y = ty(r, real(r, t));
+    if (y.k == Y_STRUCT && shape_of(r, y.text) >= 0 && !map_has(&r->sound, y.text)) {
+        struct members m = inside_of(r, y.text);
+        if (!sound(r, m, m)) { here(r); put(&r->msg, "a note in a struct may only name plain numbers of that same struct: "); put(&r->msg, word(&r->names, y.text)); stop(r); return none; }
+        map_set(&r->sound, y.text, 1);
+    }
     if (y.k == Y_UNION && all_when(r, y.text) || y.k == Y_STRUCT && shape_of(r, y.text) >= 0) return inside_of(r, y.text);
     here(r); put(&r->msg, "cannot look inside ");
     if (y.text) put(&r->msg, word(&r->names, y.text)); else put(&r->msg, kind_name(y.k));

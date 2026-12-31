@@ -1113,7 +1113,7 @@ static void set(struct reader *r, int e, struct state *st)
     int k = real_kind(r, t);
     if (x.k == E_UN && x.s == W_MUL) { int zero = leaf(r, E_NUM, W_ZERO); a = pairs_of(r, E_AT, 0, x.a, zero); x = nd(r, a); }
     if (k == Y_PTR && x.k == E_MEM) {
-        if (noted(r, t, W_OWNED) && !noted(r, t, W_COUNT)) {
+        if (noted(r, t, W_OWNED)) {
             int s = inside(r, b, &st->into);
             if (source(r, b, st, 1) == S_LENT) { oops3(r, "", x.s, " owns, and this is only borrowed", 0, ""); return; }
             if (holds(r, t, H_LENT)) { int to = spot(r, a, &st->into); grow(r, st, to, s); }

@@ -112,7 +112,7 @@ R={
 'memset_ptrs':m('struct list l = {0}; memset(&l, 1, sizeof l); return l.v[0];'),
 'memset_ptrs_void':m('struct list l = {0}; z(&l, sizeof l);','void z(void *p COUNT(n), size_t n) { memset(p, 1, n); }'),
 'memcpy_owner':m('struct list l = {0}, k = {0}; memcpy(&l, &k, sizeof l);'),
-'length_alone':m('struct list l = {0}; l.cap = 100; return l.v[50];'),
+'length_alone':m('struct list l = {0}; size_t k = l.cap++; return l.v[50] + (int)k;'),
 'pointer_alone':m('struct list l = {0}; int a[1]; l.v = a;'),
 'no_notes_extern':m('return mystery(argv[0]);','int mystery(const char *s);'),
 'printf_n':m('int x = 0; printf("%n", &x);'),

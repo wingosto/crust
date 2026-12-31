@@ -55,7 +55,18 @@ that the function changes. An argument that the call itself may change is read o
    error if `add` may move the list. Write `int k = add(l, x); l->v[0] = k;`.
    So is using a variable in one part that another part assigns, as in `v[i] + i++`. In C that is undefined.
 5. `const` goes all the way down: through a `const` pointer nothing can be freed or replaced. A `const` local only borrows.
-6. A pointer and its `COUNT` change together: `*l = (struct list){v, n, cap};`
+6. A pointer and its `COUNT` change together. Either in one assignment, `*l = (struct list){v, n, cap};`, or in statements right after each other, in any order:
+
+       l->v = malloc(n * sizeof *l->v);
+       if (!l->v) return 0;
+       l->n = 0;
+       l->cap = n;
+
+   After the last one it is checked that the pointer leads to as many elements as `COUNT` says, and also where an `if` leaves halfway. Such an `if` has no `else`, and ends
+   in `return`, `break`, `continue`, `goto` or `exit`. In between, only the first statement may call anything but `malloc`, `calloc`, `realloc` and `strlen`: another
+   function could look at the struct while it is not right. Anything else between them ends the group, and then what came before has to fit by itself.
+   So a length can become smaller alone, and a pointer can change alone if there is still enough behind it, or if it becomes `NULL` and has `OPT`.
+   `COUNT`, `ATMOST` and `WHEN` in a struct may only name plain numbers of that same struct, not a part of an array or of a struct in it.
 7. No reading memory as another type, no numbers that become pointers, no removing `const`.
 8. Memory from `malloc` and `realloc`, and all locals, start as zero.
 9. A struct can hold borrowed pointers and be passed, returned and copied. The tool follows how long they are valid. A struct

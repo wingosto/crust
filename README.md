@@ -67,12 +67,12 @@ What one file shows counts for the others: a function in a header gets its notes
 It goes by the loops around an index, by the functions that a pointer is given to, by what a function returns, and for the members of a struct by what is put
 in them, freed and compared with NULL. It writes no notes for globals and locals, and none in a header where a parameter has no name or another one than in the function: it says so there.
 
-Notes are not always enough. Where a program changes a pointer and its length one after the other, or gives away what a struct owns without `TAKE`, the code itself
-has to change. `crust new.c --check` says where. These are guesses, but a wrong one is no risk: `crust` checks them like notes that you wrote, and then
+Notes are not always enough. Where a program changes a pointer in a struct and later, after other things, its length, or gives away what a struct owns without `TAKE`,
+the code itself has to change. `crust new.c --check` says where. These are guesses, but a wrong one is no risk: `crust` checks them like notes that you wrote, and then
 refuses the program or stops it.
 
-This was measured on 407 C files from TheAlgorithms/C, cJSON and inih that `crust` refused without notes. With only the guessed notes it accepts 127 of them.
-61 of those are programs that could be run and compared. 57 do the same as before. Four stop: two read outside their array in plain C too, and for two the guess was too short.
+This was measured on 407 C files from TheAlgorithms/C, cJSON and inih that `crust` refused without notes. With only the guessed notes it accepts 128 of them.
+62 of those are programs that could be run and compared. 58 do the same as before. Four stop: two read outside their array in plain C too, and for two the guess was too short.
 
 On macOS `gcc` is really Clang, which does not work here. Run `brew install gcc`, and put a link called `gcc` to it first in `PATH`.
 
@@ -89,9 +89,11 @@ python tests4.py                        the command: several files, flags
 python tests5.py                        qsort, strtok, memchr, strtod, div, and the order inside an expression
 python tests6.py                        lists of pointers, and the address of a pointer
 python tests7.py                        the notes that --notes guesses
+python tests8.py                        a pointer and its length in a struct, changed one after the other
 python broken.py 60 1                   programs that are wrong: the right errors, and never a crash
 python stress.py                        sleeping threads, many times
 python attack.py 60 1                   breaks programs at random; what still builds may never touch wrong memory (Windows, Linux)
+python attack_pairs.py 60 1             the same for a pointer and its length in a struct (Windows, Linux)
 python attack_results.py 60 1           the same for what functions promise of their results (Windows, Linux)
 python attack_threads.py 60 1           the same for threads, with a race detector (Windows, Linux)
 python attack_loops.py 60 1             random loops: with and without checks they have to do the same

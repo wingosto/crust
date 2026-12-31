@@ -114,7 +114,24 @@ static void counted(struct reader *r, int e, struct ints *out)      /* the point
     if (x.k != E_MEM) return;
     int t = typ(r, x.a); struct members m = members(r, t);
     if (r->bad) return;
-    for (int i = 0; i < m.n; i += 2) { int name = r->kids.v[m.at + i], c = with_type(r, r->kids.v[m.at + i + 1], W_COUNT); if (c > 0 && has_name(r, c, x.s)) ints_add(out, name); }
+    for (int i = 0; i < m.n; i += 2) { int name = r->kids.v[m.at + i], c = with_type(r, r->kids.v[m.at + i + 1], W_COUNT); if (c > 0 && has_name(r, c, x.s)) ints_add(out, name);
+        struct type u = ty(r, real(r, r->kids.v[m.at + i + 1])); struct members z = {0};
+        if (u.k == Y_UNION) z = inside_of(r, u.text);
+        for (int j = 1; j < z.n; j += 2) { int d = with_type(r, r->kids.v[z.at + j], W_COUNT); if (d > 0 && has_name(r, d, x.s)) { ints_add(out, name); break; } }      /* the union, for a pointer in it */
+    }
+}
+static int limits_some(struct reader *r, int e)      /* the member with an ATMOST that e is in, or 0 */
+{
+    struct node x = snd(r, e);
+    if (x.k != E_MEM || in_union(r, e)) return 0;
+    int t = typ(r, x.a); struct members m = members(r, t);
+    for (int i = 0; i < m.n && !r->bad; i += 2) { int c = with_type(r, r->kids.v[m.at + i + 1], W_K_ATMOST); if (c > 0 && has_name(r, c, x.s)) return r->kids.v[m.at + i]; }
+    return 0;
+}
+static int in_flux(const struct reader *r, int e)      /* a member of the struct that is changing: what goes together is looked at when all of it has changed */
+{
+    struct node x = snd(r, e);
+    return r->w.flux && x.k == E_MEM && same_expr(r, strip(r, x.a), r->w.flux, 0, 0);
 }
 static int is_count(struct reader *r, int e) { struct ints l = {0}; counted(r, e, &l); int x = l.n ? l.v[0] : 0; free(l.v); return x; }      /* the first of them, or 0 */
 static void apart(struct reader *r, int a, int b)
@@ -258,8 +275,10 @@ static void plainset(struct reader *r, int e)
     if (k == Y_PTR || k == Y_ARR || k == Y_FUNC) { no(r, k == Y_FUNC ? "arithmetic on a function" : "steps a pointer"); return; }
     int tag = k == Y_INT ? tag_of(r, e) : 0;
     if (tag) wrong(r, "", x.s, " says what is in ", tag, ": they can only change together, in one assignment of the struct");
-    int c = is_count(r, e);
-    if (c) wrong(r, "", x.s, " is the length of ", c, ": they can only change together, in one assignment of the struct");
+    if (r->bad || in_flux(r, e)) return;
+    int c = is_count(r, e), l = limits_some(r, e);
+    if (c) wrong(r, "", x.s, " is the length of ", c, ": they can only change together, in statements right after each other or in one assignment of the struct");
+    else if (l) wrong(r, "", x.s, " limits ", l, ": it can only change in a statement of its own, or in one assignment of the struct");
 }
 
 /* ---- a loop twice: without checks when the first and the last index fit, which is asked once before it starts */
@@ -412,6 +431,7 @@ static int length_(struct reader *r, int e)
     if (n.k == E_CALL && knows(r, e, W_N_TAKE)) return length(r, arg(r, n, 0));
     if (n.k == E_ID && is_global(r, n.s) && text) return FILL("($ ? (size_t)__builtin_strlen($) + 1 : 0)", n.s, n.s);
     if (n.k == E_ID) { if (!scope_get(r, n.s)) no(r, "a global pointer"); return FILL("$__n", n.s); }
+    if (n.k == E_MEM && in_flux(r, e) && map_has(&r->w.have, n.s)) { int x = code(r, e); return FILL("($ ? $ : 0)", x, map_get(&r->w.have, n.s)); }
     if (n.k == E_MEM) {
         int c = with_type(r, t, W_COUNT), q = intern(r, "(size_t)1");
         if (c > 0) { int x = about(r, c, e); x = code(r, x); q = FILL("(size_t)($)", x); }
@@ -1219,7 +1239,7 @@ static int step_code(struct reader *r, int e)      /* x++ and the like */
 {
     struct node n = nd(r, e); int up = n.s == W_INC, x = strip(r, n.a);
     plainset(r, x);
-    int m = limit(r, x);
+    int m = in_flux(r, x) ? 0 : limit(r, x);
     if (m && n.k == E_POST && !pure(r, x)) no(r, "changes a limited number in a place with side effects");
     int p = place_code(r, x), q = n.k == E_POST ? FILL("($$)", p, n.s) : FILL("($$)", n.s, p);
     if (!m) return q;
@@ -1304,6 +1324,15 @@ static int regrow(struct reader *r, int x, int b, int op)      /* s->p = ... */
 {
     struct node n = nd(r, x); int o = typ(r, n.a); struct members m = members(r, o); int q = member(r, m, n.s), plain_set = op == W_SET, text = noted(r, q, W_TEXT), count = with_type(r, q, W_COUNT), opt = noted(r, q, W_OPT);
     if (r->bad) return 0;
+    if (plain_set && in_flux(r, x) && map_has(&r->w.have, n.s)) {
+        int opening = r->w.opening, flux = r->w.flux, word = intern(r, "t_"), s = spelled(r, pointer(r, q), word);
+        if (opening) r->w.flux = 0;      /* worked out before anything changes */
+        r->w.opening = 0;
+        int st = store(r, word, real(r, q), b);
+        r->w.flux = flux;
+        int p = place_code(r, x);
+        return FILL("({ $ = 0; size_t t___n = 0; $ $ $ = t___n; $ = t_; })", s, st, opening ? opening : W_NONE, map_get(&r->w.have, n.s), p);
+    }
     if (plain_set && text && noted(r, q, W_OWNED)) {
         if (count >= 0 || !pure(r, x)) no(r, "OWNED TEXT with a COUNT, or in a place with side effects");
         int temp_word = intern(r, "t_"), s = spelled(r, pointer(r, q), temp_word), st = store(r, temp_word, real(r, q), b), z = zeroed(r, q, temp_word, intern(r, "t___n"), x, b), p = place_code(r, x);
@@ -1321,7 +1350,7 @@ static int regrow(struct reader *r, int x, int b, int op)      /* s->p = ... */
         int temp_word = intern(r, "t_"), s = spelled(r, pointer(r, q), temp_word), st = store(r, temp_word, real(r, q), b), z = need(r, intern(r, opt ? "!t_ || t___n >= 1" : "t___n >= 1"), "fit", 0, x), p = place_code(r, x);
         return FILL("({ $ = 0; size_t t___n = 0; $ $; $ = t_; })", s, st, z, p);
     }
-    static const char old[] = "a pointer in memory can only change together with its length, in one assignment of the struct";
+    static const char old[] = "a pointer in memory can only change together with its length, in statements right after each other or in one assignment of the struct";
     int y = strip(r, b), from = with_type(r, q, W_FROM); struct node c = nd(r, y), len = {0};
     if (count > 0) len = snd(r, count);
     if (!plain_set || c.k != E_CALL || from < 0 || len.k != E_ID || in_union(r, x) || opt || noted(r, q, W_OWNED)) { no(r, old); return 0; }
@@ -1378,7 +1407,7 @@ static int set_code(struct reader *r, int e)
         if (z.k == E_MEM) return regrow(r, x, b, n.s);
         if (z.k == E_ID && !scope_get(r, z.s)) no(r, "a pointer in a global");
         if (z.k == E_AT || z.k == E_UN) no(r, "a pointer in a list needs a note that says what it is, after its own star: const char *OWNED TEXT *v");
-        else if (z.k != E_ID) no(r, "a pointer in memory can only change together with its length, in one assignment of the struct");
+        else if (z.k != E_ID) no(r, "a pointer in memory can only change together with its length, in statements right after each other or in one assignment of the struct");
         if (n.s != W_SET) no(r, "steps a pointer");
         int s = store(r, z.s, real(r, t), b);
         return FILL("({ $ $; })", s, z.s);
@@ -1391,13 +1420,21 @@ static int set_code(struct reader *r, int e)
         no(r, l.k != E_AT && l.k != E_MEM && l.k != E_ID ? "a struct with pointers from an expression" : "copies a struct with pointers");
     }
     plainset(r, x);
-    int m = limit(r, x);
+    int m = in_flux(r, x) ? 0 : limit(r, x), opening = in_flux(r, x) ? r->w.opening : 0;
     if (is_ptr(r, b)) no(r, "a pointer becomes a number");
     struct node w = z;
     while (w.k == E_MEM) w = snd(r, w.a);
     if (w.k == E_AT) { apart(r, w.a, b); apart(r, w.b, b); }
     if (m && n.s != W_SET) { if (!pure(r, x)) no(r, "changes a limited number in a place with side effects"); int op = chopped(r, n.s); b = pairs_of(r, E_BIN, op, x, b); }
     if (r->bad) return 0;
+    if (opening) {      /* what it becomes is worked out before anything changes */
+        int flux = r->w.flux;
+        r->w.flux = 0; r->w.opening = 0;
+        int s = spelled_as(r, simple_type(r, real(r, t), 0), "w_"), v = code(r, b);
+        r->w.flux = flux;
+        int p = place_code(r, n.a);
+        return FILL("({ $ = $; $ $ = w_; })", s, v, opening, p);
+    }
     int p = place_code(r, n.a);
     if (!m) { int v = code(r, b); return FILL("($ $ $)", p, n.s, v); }
     int s = spelled_as(r, simple_type(r, real(r, t), 0), "w_"), v = code(r, b), q = FILL("w_ <= $", m);
@@ -1436,7 +1473,15 @@ static int code(struct reader *r, int e) { int x = 0; if (r->bad) return 0; if (
 
 /* ---- statements */
 static int stmt_code(struct reader *r, int s);
-static int block_code(struct reader *r, int s) { int x = stmt_code(r, s); return nd(r, s).k == S_BLOCK ? x : FILL("{ $ }", x); }
+static int window(struct reader *r, int at, int n, int *used);
+static int lone(struct reader *r, int s)      /* a statement without { } */
+{
+    size_t from = r->tmp.n; int used = 0;
+    ints_add(&r->tmp, s);
+    int at = keep(r, from), x = window(r, at, 1, &used);
+    return used || r->bad ? x : stmt_code(r, s);
+}
+static int block_code(struct reader *r, int s) { int x = lone(r, s); return nd(r, s).k == S_BLOCK ? x : FILL("{ $ }", x); }
 static int whole_number(const struct reader *r, int e)
 {
     struct node n = snd(r, e);
@@ -1555,7 +1600,11 @@ static int stmt_code_(struct reader *r, struct node n)
     switch (n.k) {
     case S_BLOCK: {
         scope_open(r);
-        for (int i = 0; i < n.n && !r->bad; i++) { int x = stmt_code(r, r->kids.v[n.at + i]); ints_add(&r->tmp, x); }
+        for (int i = 0; i < n.n && !r->bad; i++) {
+            int used = 0, x = window(r, n.at + i, n.n - i, &used);
+            if (used) i += used - 1; else if (!r->bad) x = stmt_code(r, r->kids.v[n.at + i]);
+            ints_add(&r->tmp, x);
+        }
         scope_close(r);
         int x = r->bad ? 0 : join(r, from, "\n");
         return FILL("{\n$\n}", x);
@@ -1607,6 +1656,173 @@ static int stmt_code(struct reader *r, int s)
     r->w.file = n.file; r->w.line = n.line;
     if (r->bad) placed(r, n);
     return r->bad ? 0 : x;
+}
+
+/* ---- members of a struct that change one after the other: l->v = malloc(n * sizeof *l->v); if (!l->v) return 0; l->n = n;
+ * How much the pointers really lead to is noted before the first change, and kept up to date. After the last one, and before leaving halfway, all has to fit again.
+ * In between nobody else may look at the struct: so only the first may call anything but malloc() and the like. */
+static int same_kind(struct reader *r, int a, int b) { int t = typ(r, a), u = typ(r, b); return r->bad || ty(r, real(r, t)).text == ty(r, real(r, u)).text; }
+static int untouched(struct reader *r, int e)      /* changes nothing, and does not go by a length that may be wrong now */
+{
+    struct ints all = {0}; int ok = 1;
+    walk(r, e, &all);
+    for (size_t i = 0; i < all.n && ok && !r->bad; i++) {
+        int z = all.v[i]; struct node x = nd(r, z);
+        if (x.k == E_SET || x.k == E_POST || x.k == E_LIT || is_step(x)) ok = 0;
+        else if (x.k == E_CALL && direct(r, z) == W_N_TAKE) ok = x.n == 1 && in_flux(r, arg(r, x, 0));
+        else if (x.k == E_CALL) ok = knows(r, z, W_F_MALLOC) || knows(r, z, W_F_CALLOC) || knows(r, z, W_F_REALLOC) || knows(r, z, intern(r, "strlen"));
+        else if (x.k == E_MEM) {
+            if (in_union(r, z)) { ok = 0; continue; }
+            int t = typ(r, z);
+            if (!r->bad && real_kind(r, t) == Y_PTR && noted(r, t, W_COUNT) && !in_flux(r, z)) ok = !same_kind(r, x.a, r->w.flux);
+        }
+    }
+    free(all.v);
+    return ok && !r->bad;
+}
+static int stays_put(struct reader *r, int base)      /* where the struct is does not depend on what changes in it, or in another one of its kind */
+{
+    struct ints all = {0}; int ok = pure(r, base);
+    walk(r, base, &all);
+    for (size_t i = 0; i < all.n && ok && !r->bad; i++) {
+        int z = all.v[i]; struct node x = nd(r, z);
+        if (x.k == E_CALL || x.k == E_IF || x.k == E_CAST) ok = 0;
+        if (x.k != E_MEM) continue;
+        if (in_union(r, z)) { ok = 0; continue; }
+        int t = typ(r, z), k = r->bad ? 0 : real_kind(r, t);
+        if (k == Y_INT || k == Y_PTR && noted(r, t, W_COUNT)) ok = !same_kind(r, x.a, base);
+    }
+    free(all.v);
+    return ok && !r->bad;
+}
+static int goes(struct reader *r, int s)      /* what comes after it is not reached from here */
+{
+    struct node n = nd(r, s);
+    if (n.k == S_BLOCK) return n.n > 0 && goes(r, r->kids.v[n.at + n.n - 1]);
+    if (n.k == S_EXPR) { int e = strip(r, n.a), d = nd(r, e).k == E_CALL ? direct(r, e) : 0, f = d ? map_get(&r->fn, d) : -1; return d && (knows(r, e, W_F_EXIT) || knows(r, e, W_F_ABORT) || f >= 0 && r->fns.v[f].stops); }
+    return n.k == S_RETURN || n.k == S_BREAK || n.k == S_CONTINUE || n.k == S_GOTO;
+}
+static int part(struct reader *r, struct node s, int *matters)      /* the member that this statement changes, or 0. matters: something goes together with it */
+{
+    if (s.k != S_EXPR) return 0;
+    struct node e = snd(r, s.a);
+    if (e.k != E_SET && e.k != E_POST && !is_step(e)) return 0;
+    int x = strip(r, e.a);
+    if (nd(r, x).k != E_MEM || in_union(r, x)) return 0;
+    int t = typ(r, x), k = r->bad ? 0 : real_kind(r, t);
+    if (k == Y_PTR) { *matters = 1; return e.k == E_SET && e.s == W_SET && with_type(r, t, W_COUNT) > 0 && !noted(r, t, W_TEXT) && !noted(r, t, W_FROM) && !noted(r, t, W_STAYS) ? x : 0; }
+    if (k != Y_INT || tag_of(r, x)) return 0;
+    *matters = is_count(r, x) || limits_some(r, x);
+    return r->bad ? 0 : x;
+}
+static int affected(struct reader *r, int x, struct ints *out)      /* the pointers whose length has to be right after x has changed. 0: it can not be done this way */
+{
+    struct node n = nd(r, x); struct ints dep = {0}; int t = typ(r, n.a), ok = !r->bad; struct members m = members(r, t);
+    if (kind_at(r, x) == Y_PTR) ints_add(&dep, n.s); else counted(r, x, &dep);
+    for (size_t i = 0; i < dep.n && ok && !r->bad; i++) {
+        int name = dep.v[i], q = member(r, m, name), have = 0;
+        ok = real_kind(r, q) == Y_PTR && !noted(r, q, W_TEXT);
+        for (size_t j = 0; j < out->n; j++) have |= out->v[j] == name;
+        if (!have) ints_add(out, name);
+    }
+    free(dep.v);
+    return ok && !r->bad;
+}
+static int all_fits(struct reader *r, const struct ints *names)      /* everything goes together again */
+{
+    size_t from = r->tmp.n; int flux = r->w.flux; struct ints lim = {0};
+    for (size_t i = 0; i < names->n && !r->bad; i++) {
+        int p = pairs_of(r, E_MEM, names->v[i], flux, 0), t = typ(r, p);
+        if (r->bad) break;
+        int c = about(r, with_type(r, t, W_COUNT), p), l = length(r, p), g = code(r, p);
+        c = code(r, c);
+        int q = noted(r, t, W_OPT) ? FILL("!$ || $ >= (size_t)($)", g, l, c) : FILL("$ >= (size_t)($)", l, c);
+        q = need(r, q, "fit", 0, p); q = FILL("$;", q);
+        ints_add(&r->tmp, q);
+    }
+    int t = r->bad ? 0 : typ(r, flux);
+    r->w.flux = 0;
+    if (!r->bad) limits(r, t, flux, &lim);
+    for (size_t i = 0; i < lim.n && !r->bad; i++) {
+        int p = lim.v[i], a = place_code(r, p), n = limit(r, p), q = FILL("$ <= $", a, n);
+        q = need(r, q, "fitmax", 0, p); q = FILL("$;", q);
+        ints_add(&r->tmp, q);
+    }
+    r->w.flux = flux;
+    free(lim.v);
+    if (r->bad) { r->tmp.n = from; return 0; }
+    return join(r, from, " ");
+}
+static int run_of(struct reader *r, int at, int n, struct ints *names)      /* how many statements from here on change one struct, and the pointers in it that this is about */
+{
+    int last = 0;
+    for (int j = 0; j < n && !r->bad; j++) {
+        struct node s = nd(r, r->kids.v[at + j]); int matters = 0;
+        if (j && s.k == S_IF && !s.c && goes(r, s.b) && untouched(r, s.a)) continue;
+        int x = part(r, s, &matters);
+        if (!x || r->bad) break;
+        struct node e = snd(r, s.a); int base = strip(r, nd(r, x).a), t = typ(r, base);
+        if (j ? !in_flux(r, x) : shrinks(r, t) || !stays_put(r, base)) break;
+        if (!j) r->w.flux = base;
+        if (e.k == E_SET && !untouched(r, e.b) && (j || e.s != W_SET)) break;
+        size_t before = names->n;
+        if (!affected(r, x, names)) { names->n = before; break; }
+        if (matters) last = j + 1;
+    }
+    return r->bad ? 0 : last;
+}
+static int window(struct reader *r, int at, int n, int *used)      /* used: how many statements it took. 0: these are ordinary ones */
+{
+    if (r->bad || r->w.flux || r->w.bare) return 0;
+    struct node one = nd(r, r->kids.v[at]);
+    if (one.k != S_EXPR) return 0;
+    struct ints names = {0}; struct map have = {0}; int count = run_of(r, at, n, &names), flux = r->w.flux; size_t from = r->tmp.n;
+    r->w.flux = 0;
+    if (r->bad) { r->w.file = one.file; r->w.line = one.line; placed(r, one); }
+    if (!count || r->bad) { free(names.v); return 0; }
+    r->w.file = one.file; r->w.line = one.line;
+    int decl = W_NONE, opening = W_NONE;
+    for (size_t i = 0; i < names.n && !r->bad; i++) {
+        struct num id = {.ok = 1, .v = (unsigned long long)(unsigned)++r->w.h};
+        int d = digits(r, id), g = FILL("g$_", d), p = pairs_of(r, E_MEM, names.v[i], flux, 0), l = length(r, p);
+        decl = FILL("$size_t $ = 0; ", decl, g); opening = FILL("$$ = $; ", opening, g, l);
+        map_set(&have, names.v[i], g);
+    }
+    struct node e = snd(r, one.a);
+    int early = kind_at(r, e.a) != Y_PTR;
+    if (r->bad) placed(r, one);
+    r->w.flux = flux;
+    if (early && e.k == E_SET) early = untouched(r, e.b);
+    if (early) decl = FILL("$$", decl, opening);
+    r->w.opening = early ? 0 : opening;
+    struct map was = TAKE(r->w.have);
+    map_free(was);
+    r->w.have = have;
+    ints_add(&r->tmp, decl);
+    for (int j = 0; j < count && !r->bad; j++) {
+        int k = r->kids.v[at + j], x = 0; struct node s = nd(r, k);
+        if (s.k == S_IF) {
+            r->w.file = s.file; r->w.line = s.line;
+            int c = code(r, s.a), f = all_fits(r, &names); struct map keeps = TAKE(r->w.have);
+            if (r->bad) placed(r, s);
+            r->w.flux = 0;
+            int b = block_code(r, s.b);
+            struct map inner = TAKE(r->w.have);
+            map_free(inner);
+            r->w.have = keeps; r->w.flux = flux;
+            x = FILL("if ($) { $ $ }", c, f, b);
+        } else x = stmt_code(r, k);
+        ints_add(&r->tmp, x);
+    }
+    int f = r->bad ? 0 : all_fits(r, &names);
+    if (r->bad) placed(r, one);
+    r->w.flux = 0; r->w.opening = 0;
+    free(names.v);
+    ints_add(&r->tmp, f);
+    *used = count;
+    if (r->bad) { r->tmp.n = from; return 0; }
+    int all = join(r, from, "\n");
+    return FILL("{ $ }", all);
 }
 
 /* ---- functions */
@@ -1831,7 +2047,7 @@ static int function_code(struct reader *r, int f)
 }
 static void writer_free(struct writer w)
 {
-    map_free(w.steady); map_free(w.tables); map_free(w.temps); map_free(w.moved); map_free(w.regrown);
+    map_free(w.steady); map_free(w.tables); map_free(w.temps); map_free(w.moved); map_free(w.regrown); map_free(w.have);
     free(w.log.v); free(w.cache.v); free(w.starts.v); free(w.asked.v);
     map_free(w.race); map_free(w.workers); map_free(w.helps); free(w.calls.v); free(w.parallels.v);
 }

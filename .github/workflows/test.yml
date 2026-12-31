@@ -62,6 +62,9 @@ jobs:
       - name: Guessed notes
         if: ${{ !cancelled() }}
         run: python ci.py tests7.py
+      - name: A pointer and its length, one after the other
+        if: ${{ !cancelled() }}
+        run: python ci.py tests8.py
       - name: The command, over and over
         if: ${{ !cancelled() }}
         run: python ci.py again.py 45
@@ -80,6 +83,9 @@ jobs:
       - name: Random attacks on what functions say of their results
         if: ${{ !cancelled() && runner.os != 'macOS' }}
         run: python ci.py attack_results.py 60 ${{ github.run_number }}
+      - name: Random attacks on a pointer and its length
+        if: ${{ !cancelled() && runner.os != 'macOS' }}
+        run: python ci.py attack_pairs.py 60 ${{ github.run_number }}
       - name: Random attacks on threads
         if: ${{ !cancelled() && runner.os != 'macOS' }}
         run: python ci.py attack_threads.py 60 ${{ github.run_number }}

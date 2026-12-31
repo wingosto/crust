@@ -55,6 +55,7 @@ struct writer {
     struct ints starts, asked;  /* asked: the questions before a loop without checks */
     struct map helps;           /* the functions of special.h that this function needs */
     struct map race, workers; struct ints calls, parallels; int sent;      /* race: what a function does that no thread may do. workers: what parallel() runs, and where. calls: who, whom, who, whom... parallels: the functions that parallel() needs, before the one it is in; the first `sent` are written */
+    struct map have; int flux, opening;      /* flux: a struct of which several members change, one after the other. have: how much its pointers really lead to. opening: what notes that, just before the first change */
     int on, stable, bare, inside, regrows, loop, h, file, line, fixed;      /* loop: its variable, while the copy without checks is written */
 };
 struct reader {
@@ -65,7 +66,7 @@ struct reader {
     struct text msg;
     int bad, why, dead, deep;         /* an error: why it is. dead: the whole file is given up */
     struct map entries;         /* the kinds of pointers with notes that lie in arrays: see entry_type */
-    struct map typedefs, structs, fn, consts, globals, enums, enumt, inside, outside, mine_static, hasinit, values;
+    struct map typedefs, structs, sound, fn, consts, globals, enums, enumt, inside, outside, mine_static, hasinit, values;
     struct shapes shapes; struct fns fns; struct nums nums;
     struct ints odd, skipped;         /* skipped: file, why, file, why... */
     struct map mine, vec;
