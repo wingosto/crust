@@ -17,8 +17,9 @@ static const char USAGE[] =
     "    crust a.c -c -o a.o                       one file of a program that is built in another way\n"
     "    crust a.c --check                         only say what is wrong and which checks stay\n"
     "    crust a.c --emit -o safe.c                the C with its checks, as GCC gets it\n";
+/* max-inline: the checks make a function look bigger than it is, and -O2 would leave small ones out of line; 30 is what -O3 has */
 /* ivopts: GCC 16.1 can delete a bounds check there, see prover/gcc_ivopts_bug.c */
-static const char *const SAFE[] = {"-fwrapv", "-fno-strict-aliasing", "-ftrivial-auto-var-init=zero", "-fno-delete-null-pointer-checks", "-fno-aggressive-loop-optimizations", "-fno-ivopts", "-fsanitize=float-cast-overflow,bool", "-fsanitize-trap=float-cast-overflow,bool",
+static const char *const SAFE[] = {"-fwrapv", "-fno-strict-aliasing", "-ftrivial-auto-var-init=zero", "-fno-delete-null-pointer-checks", "-fno-aggressive-loop-optimizations", "-fno-ivopts", "--param=max-inline-insns-auto=30", "-fsanitize=float-cast-overflow,bool", "-fsanitize-trap=float-cast-overflow,bool",
 #ifndef _WIN32
     "-fstack-clash-protection",
 #endif
