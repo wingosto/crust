@@ -334,7 +334,6 @@ R={
 'union_kind_ptr':m('struct val a = {1, {.x = 77}}; int *q = &a.k; *q = 2; return a.u.p ? *a.u.p : 0;','struct val { int k; union { size_t x WHEN(k == 1); const int *p OPT WHEN(k == 2); } u; };'),
 'union_no_when':m('union { size_t x; const int *p; } u; u.x = 77; return *u.p;'),
 'union_alias':m('struct val a = {1, {.x = 77}}; size_t *q = &a.u.x; int z = 0; a = (struct val){2, {.p = &z}}; *q = 99; return *a.u.p;','struct val { int k; union { size_t x WHEN(k == 1); const int *p WHEN(k == 2); } u; };'),
-'vla':m('int n = one(2); int a[n]; n = 100; a[50] = 1; return a[50];'),
 'no_return':m('','int *f(int c) OWNED OPT { if (c) return 0; }'),
 'no_return_struct':m('','struct str f(int c) { if (c) return dup("x"); }'),
 'static_ptr':m('','void f(void) { static int *p; int a = 1; p = &a; }'),
@@ -353,6 +352,7 @@ R={
 'cond_view':m('char *b = malloc(4); if (!b) return 1; struct view v = {"abc", 3}; if (argc) v = (struct view){b, 4}; free(b); return v.p[0];'),
 }
 S={
+'vla':m('int n = one(2); int a[n]; n = 100; a[50] = 1; return a[50];'),
 'choice_text':m('const char *k = argc > 5 ? "a long text" : ""; printf("%d\\n", k[9]);'),
 'choice_arrays':m('int a[2] = {1, 2}, b[9] = {0}; const int *p = argc > 5 ? b : a; printf("%d\\n", p[7]);'),
 'choice_direct':m('int a[2] = {1, 2}, b[9] = {0}; printf("%d\\n", (argc > 5 ? b : a)[7]);'),

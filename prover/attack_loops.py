@@ -12,6 +12,7 @@ def index(R,j):
         y=R.choice(NAMES+['1','2','3','7']); y=R.choice([y,y,f'{y} * {R.choice(NAMES+["2","8"])}',f'({R.choice(["size_t","int","unsigned"])}){y}'])
         x=R.choice([f'{x} + {y}',f'{y} + {x}',f'{x} - {y}',f'({x}) + ({y})',f'({y} + {x}) - {R.choice(NAMES)}'])
     if R.random()<.08: x=R.choice([f'2 * {j}',f'{j} + {j}',f'5 - {j}',f'{j} & 7'])
+    if R.random()<.25: x=R.choice([f'{R.choice(["5","7","q2","p","n"])} - {R.choice(["","(unsigned)","(int)"])}{j}',f'(unsigned)({R.choice(["5","7","p"])} - {j})',f'(unsigned)({j} - {R.choice(["1","q2","p"])})'])      # counts down: GCC 16.1 has a bug there
     return x
 def function(R,k):
     t=R.choice(list(V)); e=R.choice(NAMES+['8','n','n']); c=R.choice(['j < {e}','j <= {e}','j + 1 < {e}','j + 2 <= {e}','j < {e} + {f}','j < {e} - {f}','j < ({t}){e}']).format(e=e,f=R.choice(NAMES+['1','2']),t=R.choice(list(V)))

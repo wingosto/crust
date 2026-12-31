@@ -22,8 +22,8 @@ static const char USAGE[] =
     "    crust a.c --notes -o b.c                  a copy with the notes that crust guesses, to go on from\n"
     "    crust a.c b.c --notes -o folder           the same for several files and their headers\n";
 /* max-inline: the checks make a function look bigger than it is, and -O2 would leave small ones out of line; 30 is what -O3 has */
-/* ivopts: GCC 16.1 can delete a bounds check there, see prover/gcc_ivopts_bug.c */
-static const char *const SAFE[] = {"-fwrapv", "-fno-strict-aliasing", "-ftrivial-auto-var-init=zero", "-fno-delete-null-pointer-checks", "-fno-aggressive-loop-optimizations", "-fno-ivopts", "--param=max-inline-insns-auto=30", "-fsanitize=float-cast-overflow,bool", "-fsanitize-trap=float-cast-overflow,bool",
+/* ivopts: GCC 16.1 can delete a bounds check there, see prover/gcc_ivopts_bug.c. vrp: it takes (size_t)(5 - j) in a loop for always 5, when j is unsigned: attack_loops.py finds that */
+static const char *const SAFE[] = {"-fwrapv", "-fno-strict-aliasing", "-ftrivial-auto-var-init=zero", "-fno-delete-null-pointer-checks", "-fno-aggressive-loop-optimizations", "-fno-ivopts", "-fno-tree-vrp", "--param=max-inline-insns-auto=30", "-fsanitize=float-cast-overflow,bool", "-fsanitize-trap=float-cast-overflow,bool",
 #ifndef _WIN32
     "-fstack-clash-protection",
 #endif
@@ -197,7 +197,7 @@ static int why_text(struct reader *r, int key, struct text *t)
     static const struct reason all[] = {
         {"par", "two jobs lead to the same memory, and one of them can write it"}, {"call", "a call through a null function pointer"}, {"over", "text written over itself"}, {"fits", "the text does not fit"}, {"at", "index out of bounds, or a null pointer"}, {"amp", "pointer past the end"}, {"add", "pointer past the end"},
         {"whole", "null pointer"}, {"when", "WHEN does not hold"}, {"div", "division by zero, or a shift too far"}, {"post", "more than ATMOST"}, {"setmax", "more than ATMOST"}, {"fitmax", "more than ATMOST"}, {"fit", "fewer elements than COUNT says, or a null pointer"},
-        {"arg", "fewer elements than the function needs, or a null pointer"}, {"with", "WITH does not hold"}, {"rows", "rows that are not as long as COUNT says"}, {"rowlen", "longer rows than there are: change their length while all rows are NULL"}, {"value", "a number that this function does not allow"}, {"below", "BELOW does not hold"}, {"gives", "GIVES does not hold"}, {"retlen", "returns fewer elements than COUNT says, or null"}, {"str", "text without a zero at its end"}};
+        {"arg", "fewer elements than the function needs, or a null pointer"}, {"with", "WITH does not hold"}, {"size", "an array that is too big, or whose size is below zero"}, {"rows", "rows that are not as long as COUNT says"}, {"rowlen", "longer rows than there are: change their length while all rows are NULL"}, {"value", "a number that this function does not allow"}, {"below", "BELOW does not hold"}, {"gives", "GIVES does not hold"}, {"retlen", "returns fewer elements than COUNT says, or null"}, {"str", "text without a zero at its end"}};
     for (size_t i = 0; i < COUNT_OF(all); i++) if (!strcmp(all[i].key, say(r, key))) { put(t, all[i].why); return 1; }
     put(t, "the end of a function that never returns");
     return 0;
@@ -652,7 +652,7 @@ static size_t copy_of(struct driver *d, struct copies *l, int path)
 }
 static void put_words(struct text *t, const char *s TEXT)      /* COUNT(n) as the preprocessor leaves it: __count__(n) */
 {
-    static const char *const all[] = {"COUNT", "OWNED", "OPT", "TEXT", "FROM"};
+    static const char *const all[] = {"COUNT", "OWNED", "OPT", "TEXT", "FROM", "TAKE"};
     size_t n = strlen(s);
     for (size_t i = 0; i < n;) {
         int k = -1;
@@ -680,6 +680,15 @@ static void put_known(struct driver *d, struct reader *r, struct copies *l, cons
         }
     }
 }
+static size_t place_in_source(struct driver *d, const struct reader *r, const struct reader *a, struct copies *l, const struct inserts *in, const struct ints *shift, struct tok t)      /* r has the known notes, a has not. 0: a macro made it */
+{
+    int before = 0, path = path_of(d, r, t.file); size_t j = 0;
+    if (!path) return 0;
+    for (size_t q = 0; q < in->n && in->v[q].at + before < t.end; q++) before += shift->v[q];
+    while (j + 1 < a->t.n && a->t.v[j].at != t.at - before) j++;
+    size_t c = copy_of(d, l, path);
+    return in_source(a, &l->v[c].bare, (int)j);
+}
 static int find_notes(struct driver *d, int i, struct copies *l, struct founds *all, struct ints *mine)      /* how many are new; -1: the file cannot be read */
 {
     struct text x = {0}, y = {0}; struct reader a = {0}, r = {0}; struct inserts in = {0}; struct ints shift = {0}; struct edits new = {0}; int at = temp_path(d, i, ".i"), more = 0;
@@ -698,11 +707,11 @@ static int find_notes(struct driver *d, int i, struct copies *l, struct founds *
     begin(&r); put_n(&r.text, y.v, y.n); split(&r, &y); promises(&r); top(&r);
     if (r.bad) more = -1; else suggest(&r, &new);
     for (size_t k = 0; k < new.n; k++) {
-        struct tok t = r.t.v[new.v[k].tok]; int before = 0; size_t j = 0;
-        for (size_t q = 0; q < in.n && in.v[q].at + before < t.end; q++) before += shift.v[q];
-        while (j + 1 < a.t.n && a.t.v[j].at != t.at - before) j++;
-        int path = path_of(d, &r, t.file), said = path ? path : name_text(&d->w.names, say(&r, t.file)); size_t e = 0;
-        if (path && new.v[k].words) { size_t c = copy_of(d, l, path); e = in_source(&a, &l->v[c].bare, (int)j); }
+        struct tok t = r.t.v[new.v[k].tok]; int path = path_of(d, &r, t.file), said = path ? path : name_text(&d->w.names, say(&r, t.file)); size_t e = 0;
+        if (new.v[k].words) e = place_in_source(d, &r, &a, l, &in, &shift, t);
+        size_t other = k;      /* TAKE( and its ): both, or none */
+        if (!strcmp(say(&r, new.v[k].words), "TAKE(")) other = k + 1; else if (!strcmp(say(&r, new.v[k].words), ")")) other = k - 1;
+        if (e && other != k && other < new.n) { struct tok u = r.t.v[new.v[other].tok]; size_t o = place_in_source(d, &r, &a, l, &in, &shift, u); if (!o) e = 0; }
         struct found f = {said, (int)e, t.line, name_text(&d->w.names, say(&r, t.v)), name_text(&d->w.names, say(&r, new.v[k].words))}; int old = 0;
         for (size_t q = 0; q < all->n && !old; q++) { struct found o = all->v[q]; old = o.path == f.path && o.at == f.at && o.line == f.line && o.after == f.after && o.words == f.words; }
         if (!old) { founds_add(all, f); more++; }
@@ -813,7 +822,9 @@ static int write_notes(struct driver *d)
     for (size_t i = 0; i < all.n; i++) {
         struct found f = all.v[i]; int here = whole || !d->out || f.path == main_file;
         if (!f.words) { printf("%s:%d: the parameters have other names here than in the function itself, or none: no notes for it here\n", str(d, f.path), f.line); continue; }
-        printf("%s:%d: after %s:%s%s\n", str(d, f.path), f.line, str(d, f.after), str(d, f.words), !f.at ? "      (not written: this place is made by a macro)" : here ? "" : "      (not written: this is in a header. Give -o a folder instead of a .c file)");
+        if (!strcmp(str(d, f.words), ")")) continue;      /* the end of TAKE( */
+        if (!strcmp(str(d, f.words), "TAKE(")) printf("%s:%d: TAKE() around what is freed or given away%s\n", str(d, f.path), f.line, !f.at ? "      (not written: this place is made by a macro)" : here ? "" : "      (not written: this is in a header. Give -o a folder instead of a .c file)");
+        else printf("%s:%d: after %s:%s%s\n", str(d, f.path), f.line, str(d, f.after), str(d, f.words), !f.at ? "      (not written: this place is made by a macro)" : here ? "" : "      (not written: this is in a header. Give -o a folder instead of a .c file)");
         n += f.at && here;
     }
     if (!bad && whole) bad = !write_copies(d, &l, &all, &mine);

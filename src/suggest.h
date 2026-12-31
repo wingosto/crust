@@ -779,6 +779,63 @@ static void guess_inner(struct reader *r, const struct index *x, struct edits *o
         }
     }
 }
+/* ---- free(v[i]): the list still has it, so that has to be free(TAKE(v[i])) */
+static int plain_place(const struct reader *r, size_t a, size_t b)      /* the tokens are s->v[i].w or *p, and it can be read twice */
+{
+    size_t i = r->t.v[a].v == W_MUL ? a + 1 : a; int in = 0;
+    if (r->t.v[i].k != T_ID || i + 1 >= b) return i > a && r->t.v[i].k == T_ID;
+    for (; i < b; i++) {
+        int v = r->t.v[i].v;
+        if (v == W_LBRA) in++; else if (v == W_RBRA) in--;
+        else if (v == W_LPAR || flags_of(v) & SETS || v == W_INC || v == W_DEC || v == W_COMMA || !in && r->t.v[i].k != T_ID && v != W_DOT && v != W_ARROW) return 0;
+    }
+    return !in;
+}
+static int takes_it(struct reader *r, int f, int nr)      /* the function f frees or keeps its argument nr */
+{
+    if (f == W_F_FREE) return nr == 0;
+    int own = map_get(&r->fn, f); struct type y = {0};
+    if (own < 0) return 0;
+    y = ty(r, r->fns.v[own].t);
+    return nr * 2 < y.nparams && real_kind(r, r->kids.v[y.params + nr * 2 + 1]) == Y_PTR && noted(r, r->kids.v[y.params + nr * 2 + 1], W_OWNED);
+}
+static int left_so(struct reader *r, size_t call, size_t a, size_t b, size_t end)      /* s->v is freed, and nobody frees s or puts something else in s->v after that */
+{
+    int base = r->t.v[a].v, many = 0; size_t back = 0;
+    while (r->t.v[call - 1].v == W_SET && back < b - a && call > b - a + 1 && r->t.v[call - 1 - (b - a) + back].v == r->t.v[a + back].v) back++;
+    if (back == b - a) return 0;      /* t->left = drop(t->left) */
+    for (size_t i = a; i < b; i++) many |= r->t.v[i].v == W_LBRA;
+    if (many || base == W_MUL) return 1;
+    if (scope_get(r, base) && r->t.v[a + 1].v == W_DOT) return 0;
+    for (size_t i = b; i + 3 < end; i++) {
+        if (r->t.v[i].k == T_ID && r->t.v[i + 1].v == W_LPAR && r->t.v[i + 2].v == base && r->t.v[i + 3].v == W_RPAR && takes_it(r, r->t.v[i].v, 0)) return 0;
+        if (r->t.v[i].v == W_MUL && r->t.v[i + 1].v == base && r->t.v[i + 2].v == W_SET) return 0;
+        size_t n = 0;
+        while (n < b - a && i + n < end && r->t.v[i + n].v == r->t.v[a + n].v) n++;
+        if (n == b - a && i + n < end && r->t.v[i + n].v == W_SET) return 0;
+    }
+    return 1;
+}
+static void guess_takes(struct reader *r, struct edits *out)
+{
+    int open = intern(r, "TAKE("), close = intern(r, ")");
+    for (size_t f = 0; f < r->fns.n; f++) {
+        struct guess g = {0};
+        if (!look_at(r, (int)f, &g)) continue;
+        size_t from = (size_t)r->fns.v[f].brace, end = closing(r, from);
+        for (size_t i = from; i + 2 < end; i++) {
+            int name = r->t.v[i].v, nr = 0;
+            if (r->t.v[i].k != T_ID || r->t.v[i + 1].v != W_LPAR || r->t.v[i].sys) continue;
+            size_t last = closing(r, i + 1);
+            for (size_t a = i + 2, b = a; a < last; a = b + 1, b = a, nr++) {
+                while (b < last && r->t.v[b].v != W_COMMA) { int v = r->t.v[b].v; b = v == W_LPAR || v == W_LBRA || v == W_LCUR ? closing(r, b) + 1 : b + 1; }
+                if (b <= a || !takes_it(r, name, nr) || !plain_place(r, a, b) || !left_so(r, i, a, b, end)) continue;
+                edits_add(out, (struct edit){(int)a - 1, open}); edits_add(out, (struct edit){(int)b - 1, close});
+            }
+        }
+        looked(r, g);
+    }
+}
 static void suggest(struct reader *r, struct edits *out)
 {
     int more = 1; struct index x = index_of(r);
@@ -798,5 +855,6 @@ static void suggest(struct reader *r, struct edits *out)
         }
     }
     guess_inner(r, &x, out);
+    guess_takes(r, out);
     map_free(x.nulls); map_free(x.uses);
 }

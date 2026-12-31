@@ -301,6 +301,19 @@ static int named(struct reader *r)
     (void)k;
     return take(r);
 }
+static int whole_number(const struct reader *r, int e)
+{
+    struct node n = r->nodes.v[strip(r, e)];
+    if (n.k == E_NUM || n.k == E_CHR || n.k == E_SIZET || n.k == E_SIZEE) return 1;
+    if (n.k == E_ID) return map_has(&r->enums, n.s);
+    return n.k == E_BIN ? whole_number(r, n.a) && whole_number(r, n.b) : (n.k == E_UN || n.k == E_CAST) && whole_number(r, n.a);
+}
+static int is_fixed(const struct reader *r, int size) { return !size || fold(r, size).ok || whole_number(r, size); }
+static int varies(const struct reader *r, int t)      /* an array in it has a size that is worked out when it runs */
+{
+    for (struct type y = r->types.v[t]; y.k == Y_ARR || y.k == Y_PTR; y = r->types.v[y.to]) if (y.k == Y_ARR && !is_fixed(r, y.size)) return 1;
+    return 0;
+}
 static struct piece_of params(struct reader *r)
 {
     struct piece_of p = {0}; size_t from = r->tmp.n;
@@ -312,6 +325,7 @@ static struct piece_of params(struct reader *r)
         if (r->bad) break;
         struct type y = r->types.v[d.t];
         if (y.k == Y_ARR) { struct type q = {.k = Y_PTR, .to = y.to, .notes = y.notes, .nnotes = y.nnotes}; d.t = type_new(r, q); if (y.size) d.t = with_note(r, d.t, W_COUNT, y.size); }
+        if (!r->t.v[r->i - 1].sys && varies(r, d.t)) no(r, "a parameter that is an array of arrays with a variable size: give each row its own pointer, or use one array and v[i * n + k]");
         y = r->types.v[d.t];
         if (y.k == Y_PTR && r->types.v[y.to].k == Y_NAMED && real_kind(r, y.to) == Y_FN) { struct type q = {.k = Y_FUNC, .to = real(r, y.to)}; d.t = type_new(r, q); }
         ints_add(&r->tmp, d.name); ints_add(&r->tmp, d.t);
@@ -480,7 +494,12 @@ static struct decl declarator(struct reader *r, int base, int need)
     r->deep--;
     return d;
 }
-static int typename_(struct reader *r) { struct specs b = specs(r); struct decl d = declarator(r, b.t, 0); return d.t; }
+static int typename_(struct reader *r)
+{
+    struct specs b = specs(r); struct decl d = declarator(r, b.t, 0);
+    if (!r->bad && !r->t.v[r->i - 1].sys && varies(r, d.t)) no(r, "an array with a variable size can only be declared, or allocated as n * sizeof(...)");
+    return d.t;
+}
 
 /* ---- expressions */
 static int inits(struct reader *r, int kind, int t);
@@ -620,6 +639,21 @@ static int inits(struct reader *r, int kind, int t)
 }
 
 /* ---- statements */
+static int sized_once(struct reader *r, int t, int name, int nr)      /* int v[n]: const size_t v_n_ = n; int v[v_n_]. So its size stays what it was when n changes */
+{
+    struct type y = r->types.v[t];
+    if (y.k != Y_ARR && y.k != Y_PTR || !varies(r, t)) return t;
+    if (y.k == Y_ARR && !is_fixed(r, y.size)) {
+        struct text w = {0}; struct type z = {.k = Y_INT, .text = W_SIZE_T, .fixed = 1};
+        put(&w, say(r, name)); put(&w, "_n"); if (nr) put_int(&w, nr); put(&w, "_");
+        int size = name_of(&r->names, &w), c = type_new(r, z), v = make(r, (struct node){.k = S_VAR, .s = size, .t = c, .a = y.size, .c = 1});
+        free(w.v);
+        ints_add(&r->tmp, v);
+        y.size = leaf(r, E_ID, size);
+    }
+    y.to = sized_once(r, y.to, name, nr + 1); y.twin = 0;
+    return type_new(r, y);
+}
 static int decl(struct reader *r, struct node w)
 {
     int at = r->i; struct specs s = specs(r); size_t from = r->tmp.n;
@@ -632,6 +666,11 @@ static int decl(struct reader *r, struct node w)
     while (!r->bad) {
         struct decl d = declarator(r, s.t, 1);
         if (r->bad) break;
+        if (varies(r, d.t)) {
+            if (s.store) no(r, "a static array whose size is not constant"); else d.t = sized_once(r, d.t, d.name, 0);
+            if (r->bad) break;
+            if (cur(r) == W_SET && r->types.v[d.t].k == Y_ARR) no(r, "an array with a variable size cannot start with a list: use memset, or a loop");
+        }
         if (s.store) d.t = with_note(r, d.t, W_STATIC, 0);
         struct node v = {.k = S_VAR, .s = d.name, .t = d.t};
         if (got(r, W_SET)) v.a = cur(r) == W_LCUR ? inits(r, E_INIT, 0) : assign(r);

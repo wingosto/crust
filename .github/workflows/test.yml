@@ -41,6 +41,9 @@ jobs:
         run: gcc --version; python --version; echo "::notice title=GCC::$(gcc --version | head -1)"
       - name: GCC builds crust, crust builds crust, and that one accepts itself
         run: python tool.py && "$(python tool.py | tail -1)" ../src/crust.c --check | grep -v '^checked'
+      - name: No crash reports, the tests stop thousands of programs on purpose
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.core_pattern=core
       - name: Memory rules, part 1
         if: ${{ !cancelled() }}
         run: python ci.py tests.py
@@ -71,6 +74,9 @@ jobs:
       - name: Lists of rows
         if: ${{ !cancelled() }}
         run: python ci.py tests10.py
+      - name: Arrays with a variable size
+        if: ${{ !cancelled() }}
+        run: python ci.py tests11.py
       - name: The command, over and over
         if: ${{ !cancelled() }}
         run: python ci.py again.py 45
@@ -95,6 +101,9 @@ jobs:
       - name: Random attacks on lists of rows
         if: ${{ !cancelled() && runner.os != 'macOS' }}
         run: python ci.py attack_rows.py 60 ${{ github.run_number }}
+      - name: Random attacks on arrays with a variable size
+        if: ${{ !cancelled() && runner.os != 'macOS' }}
+        run: python ci.py attack_arrays.py 60 ${{ github.run_number }}
       - name: Random attacks between files
         if: ${{ !cancelled() && runner.os != 'macOS' }}
         run: python ci.py attack_files.py 60 ${{ github.run_number }}

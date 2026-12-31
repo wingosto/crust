@@ -138,6 +138,16 @@ g->edges[v][w] = 1;
 - In a function, the length can only name what does not change there: a parameter or a local that is never assigned again, an `enum`. A local list has to be `OWNED`.
 - For rows of different lengths, make a list of structs with a pointer and a length. `int ***` is not possible.
 
+## Arrays with a variable size
+
+`int dist[n];` works, also with more dimensions, and so does `int (*p)[n] = malloc(...)`.
+
+- The size is worked out once, where the array is declared. When `n` changes after that, the array and all checks keep the old size.
+- The program stops when the size is below zero, or the array is over 1 GB. A smaller one can still be too big for the stack: then the system stops the program, as with
+  a fixed array.
+- It starts with zeros, as every variable does here. It cannot start with a list: use `memset` or a loop.
+- As a parameter, `int v[n]` is the same as `int *v COUNT(n)`. `int a[n][m]` is refused there, and so is `sizeof(int[n])`: write `n * sizeof(int)`.
+
 ## Threads
 
 `#include "parallel.h"`. It also works in plain C, without the checks.
@@ -254,8 +264,8 @@ push(&l, 5);
 
 ## Safe code that is refused today
 
-`pthread_create` and `CreateThread` (use `parallel()`), `goto` backwards, arrays of pointers without notes that change, the address of a pointer (`&p`) for a function that does not say what it leads to, a function that returns `"text"`, borrowed pointers in globals, arrays whose size is not
-constant, structs with a flexible array at the end, unions without `WHEN`, `bsearch` and functions of your own that take `void *`,
+`pthread_create` and `CreateThread` (use `parallel()`), `goto` backwards, arrays of pointers without notes that change, the address of a pointer (`&p`) for a function that does not say what it leads to, a function that returns `"text"`, borrowed pointers in globals, parameters that are
+arrays of arrays with a variable size (`int a[n][m]`), structs with a flexible array at the end, unions without `WHEN`, `bsearch` and functions of your own that take `void *`,
 a borrowed pointer to something that may end in the list of an array (`struct s a[1] = {{&x}};`: start with `{0}`, then `a[0] = (struct s){&x};`),
 a whole struct with pointers as one value in the list of an array or a global (`struct s a[1] = {b};`: use `a[0] = b;`),
 functions with `...` of your own, `setjmp`, assembly, and structures with two owners (a doubly linked list, a graph with
@@ -267,4 +277,5 @@ A simple inner loop (`for (..; j < n; j++)`, indexes that go up with `j`) is che
 without checks. Other checks in an innermost loop can stop the compiler from using vector instructions. Give a row to a small
 function (`&a[i * n]` with `COUNT(n)`) and it is checked once a row. `prover/programs/bench.py` measures it, also against Rust.
 
-GCC itself can be wrong: GCC 16.1 can delete a bounds check at `-O2` (`prover/gcc_ivopts_bug.c`). `crust` turns that step off.
+GCC itself can be wrong: GCC 16.1 can delete a bounds check at `-O2` (`prover/gcc_ivopts_bug.c`), and can take an index that counts down for a constant.
+`crust` turns those two steps off (`-fno-ivopts`, `-fno-tree-vrp`).

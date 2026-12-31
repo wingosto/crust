@@ -53,7 +53,8 @@ Without a `-O` flag it builds with `-O3`. Flags that could change what the code 
 
 ### A program without notes
 
-`--notes` is where to start with a program that has no notes yet. It writes a copy in which it has added the notes it can guess, and lists them:
+`--notes` is where to start with a program that has no notes yet. It writes a copy in which it has added the notes it can guess, and `TAKE()` where memory is
+freed that a list or struct still has, and lists them:
 
 ```
 old.c:4: after next: OWNED OPT
@@ -68,7 +69,7 @@ It goes by the loops around an index, by the functions that a pointer is given t
 in them, freed and compared with NULL. A function may return what it made (`OWNED`), a part of a parameter (`FROM(list)`), or something that is always there, such as a global or fixed text (`FROM(0)`).
 In a header the notes use the names that the parameters have there. A parameter without a name gets one if a note needs it. There are no notes for globals and locals.
 
-Notes are not always enough. Where a program changes a pointer in a struct and later, after other things, its length, or gives away what a struct owns without `TAKE`,
+Notes are not always enough. Where a program changes a pointer in a struct and later, after other things, its length, or frees `v[--n]`,
 the code itself has to change. `crust new.c --check` says where. These are guesses, but a wrong one is no risk: `crust` checks them like notes that you wrote, and then
 refuses the program or stops it.
 
@@ -93,10 +94,12 @@ python tests7.py                        the notes that --notes guesses
 python tests8.py                        a pointer and its length in a struct, changed one after the other
 python tests9.py                        attacks by hand: notes in unusual places, and files that do not agree
 python tests10.py                       lists of rows, int **v, whose length is a variable
+python tests11.py                       arrays whose size is a variable, int v[n]
 python broken.py 60 1                   programs that are wrong: the right errors, and never a crash
 python stress.py                        sleeping threads, many times
 python attack.py 60 1                   breaks programs at random; what still builds may never touch wrong memory (Windows, Linux)
 python attack_pairs.py 60 1             the same for a pointer and its length in a struct (Windows, Linux)
+python attack_arrays.py 60 1            the same for arrays whose size is a variable (Windows, Linux)
 python attack_rows.py 60 1              the same for lists of rows (Windows, Linux)
 python attack_files.py 60 1             the same for programs of several files that do not agree (Windows, Linux)
 python attack_results.py 60 1           the same for what functions promise of their results (Windows, Linux)

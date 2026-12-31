@@ -525,7 +525,7 @@ static int length_(struct reader *r, int e)
     struct type y = ty(r, real(r, raw));
     if (y.k == Y_ARR && !is_table(r, e)) {
         if (n.k == E_ID && !y.size && !scope_get(r, n.s) && map_has(&r->outside, n.s) && !map_has(&r->inside, n.s)) { no_name(r, "this file does not say how long it is, write its size between the [ ]: ", n.s); return 0; }
-        if (n.k == E_ID && (!y.size || !fold(r, y.size).ok)) return FILL("(sizeof($) / sizeof($[0]))", n.s, n.s);
+        if (n.k == E_ID && (!y.size || is_fixed(r, y.size) && !fold(r, y.size).ok)) return FILL("(sizeof($) / sizeof($[0]))", n.s, n.s);
         if (!y.size) { no(r, "an array of unknown size"); return 0; }
         int x = code(r, y.size);
         return FILL("(size_t)($)", x);
@@ -1310,7 +1310,7 @@ static int at_code(struct reader *r, int e)
     }
     if (!pure(r, n.a)) no(r, "indexes the result of something with side effects");
     apart(r, n.a, n.b);
-    if (c.k == E_ID && (a.k == Y_ARR && size.ok && !is_table(r, strip(r, n.a)) || a.k == Y_PTR && same_each(r, n.a))) {
+    if (c.k == E_ID && (a.k == Y_ARR && (size.ok || !is_fixed(r, a.size) && same_each(r, a.size)) && !is_table(r, strip(r, n.a)) || a.k == Y_PTR && same_each(r, n.a))) {
         int l = length(r, n.a);
         if (ahead(r, n.b, l)) { int x = code(r, n.a), i = code(r, n.b); return FILL("($)[(unsigned long long)($)]", x, i); }
     }
@@ -1624,13 +1624,6 @@ static int lone(struct reader *r, int s)      /* a statement without { } */
     return used || r->bad ? x : stmt_code(r, s);
 }
 static int block_code(struct reader *r, int s) { int x = lone(r, s); return nd(r, s).k == S_BLOCK ? x : FILL("{ $ }", x); }
-static int whole_number(const struct reader *r, int e)
-{
-    struct node n = snd(r, e);
-    if (n.k == E_NUM || n.k == E_CHR || n.k == E_SIZET || n.k == E_SIZEE) return 1;
-    if (n.k == E_ID) return map_has(&r->enums, n.s);
-    return n.k == E_BIN ? whole_number(r, n.a) && whole_number(r, n.b) : (n.k == E_UN || n.k == E_CAST) && whole_number(r, n.a);
-}
 static int return_pointer(struct reader *r, int e, int t, int f)      /* t: what the function f returns */
 {
     int text = noted(r, f, W_TEXT), opt = noted(r, f, W_OPT), count = with_type(r, f, W_COUNT), gives = with_type(r, f, W_K_GIVES), nothing = null(r, e);
@@ -1694,10 +1687,32 @@ static int return_code(struct reader *r, int e)
     return FILL("{ $ = $; $; return v_; }", s, x, c);
 }
 static int is_literal_zero(const struct reader *r, int e) { return e && is_empty_list(r, e); }
-static int var_code(struct reader *r, struct node v)
+static int var_code_(struct reader *r, struct node v);
+static int var_code(struct reader *r, struct node v)      /* first: the sizes that sized_once() made are not below zero, and all of it together fits in memory */
+{
+    size_t from = r->tmp.n; struct type first = ty(r, v.t); int on_stack = first.k == Y_ARR, t = v.t, pre = 0;
+    if (varies(r, t)) {
+        int all = intern(r, "1.0"), rest = intern(r, "1"), size = 0;
+        for (struct type y = first; y.k == Y_ARR || y.k == Y_PTR; y = ty(r, t)) {
+            t = y.to;
+            if (y.k == Y_PTR || !y.size) continue;
+            int d = code(r, y.size);
+            all = FILL("$ * (double)($ ? $ : 1)", all, d, d);
+            if (is_fixed(r, y.size)) continue;
+            if (!on_stack || y.size != first.size) rest = FILL("$ && $", rest, d);      /* only the outer one can be 0 */
+            size = y.size;
+        }
+        int one = spelled(r, t, W_NONE), q = FILL(on_stack ? "$ && $ * (double)sizeof($) <= 0x1p30" : "$ && $ * (double)sizeof($) <= 0x1p46", rest, all, one);
+        pre = need(r, q, "size", 0, size);
+    }
+    r->tmp.n = from;
+    int x = r->bad ? 0 : var_code_(r, v);
+    return pre && !r->bad ? FILL("$; $", pre, x) : x;
+}
+static int var_code_(struct reader *r, struct node v)
 {
     int t = v.t, name = v.s, rt = real(r, t), init = v.a, fixed = noted(r, t, W_STATIC); struct type y = ty(r, rt); struct node in = nd(r, init);
-    if (y.k == Y_ARR) for (struct type z = y; z.k == Y_ARR && !r->bad; z = ty(r, real(r, z.to))) if (z.size && !fold(r, z.size).ok && !whole_number(r, z.size)) no(r, "an array whose size is not constant");
+    if (y.k == Y_ARR) for (struct type z = y; z.k == Y_ARR && !r->bad; z = ty(r, real(r, z.to))) if (!is_fixed(r, z.size) && !tool_name(r, id_of(r, z.size))) no(r, "an array whose size is not constant");
     if (r->bad) return 0;
     if ((fixed || y.k == Y_ARR) && holds(r, rt, H_PTR) && (fixed || init && !is_literal_zero(r, init))) {
         if (y.k == Y_PTR) no(r, "a static pointer");
