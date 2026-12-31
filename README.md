@@ -62,6 +62,7 @@ python tests2.py
 python tests3.py                        threads
 python tests4.py                        the command: several files, flags
 python tests5.py                        qsort, strtok, memchr, strtod, div, and the order inside an expression
+python tests6.py                        lists of pointers
 python broken.py 60 1                   programs that are wrong: the right errors, and never a crash
 python stress.py                        sleeping threads, many times
 python attack.py 60 1                   breaks programs at random; what still builds may never touch wrong memory (Windows, Linux)

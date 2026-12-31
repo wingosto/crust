@@ -155,6 +155,97 @@ static int special(struct reader *r, int f, int s)      /* the body s of the fun
     return r->bad ? 0 : s;
 }
 
+/* ---- lists of pointers with notes: v[i] is v[i].<entry>, see entry_type in parse.h */
+static int struct_type_of(struct reader *r, int t) { int text = real_text(r, t); return plain(r, Y_STRUCT, text); }
+static int is_entry(struct reader *r, int e)
+{
+    int i = r->i, t = typ(r, e); size_t from = r->tmp.n;
+    if (r->bad) { if (!r->dead) { r->bad = 0; r->i = i; r->tmp.n = from; } return 0; }      /* said when it is written out */
+    struct type y = ty(r, real(r, t));
+    return y.k == Y_STRUCT && map_has(&r->entries, y.text);
+}
+static int is_entry_type(struct reader *r, int t) { struct type y = ty(r, real(r, t)); return y.k == Y_STRUCT && map_has(&r->entries, y.text); }
+static int in_braces(struct reader *r, int k, int t, int x)      /* { x }, for something of the type t */
+{
+    int item = make(r, (struct node){.k = E_ITEM, .a = x}); size_t from = r->tmp.n;
+    ints_add(&r->tmp, item);
+    struct node l = {.k = k, .t = t, .n = 1};
+    l.at = keep(r, from);
+    return make(r, l);
+}
+static void entry_list(struct reader *r, int t, int e)      /* the initializer e of something of the type t: "a" for an entry becomes {"a"} */
+{
+    struct type y = ty(r, real(r, t)); struct node l = nd(r, e); struct members m = {0};
+    if (y.k == Y_STRUCT && !map_has(&r->entries, y.text)) m = inside_of(r, y.text); else if (y.k != Y_ARR) return;
+    if (!deeper(r)) { r->deep--; return; }
+    for (int i = 0, at = 0; i < l.n && !r->bad; i++, at++) {
+        int item = r->kids.v[l.at + i], to = y.to; struct node x = nd(r, item), v = nd(r, x.a);
+        if (l.n == 1 && !x.n && v.k == E_NUM && v.s == W_ZERO) break;      /* {0} */
+        if (y.k == Y_STRUCT) {
+            if (x.n) for (at = 0; at * 2 < m.n && r->kids.v[m.at + at * 2] != r->kids.v[x.at];) at++;
+            if (at * 2 >= m.n || x.n > 1) break;      /* said when it is written out */
+            to = r->kids.v[m.at + at * 2 + 1];
+        }
+        if (v.k == E_INIT) entry_list(r, to, x.a);
+        else if (y.k == Y_ARR && is_entry_type(r, to)) { int in = in_braces(r, E_INIT, 0, x.a); r->nodes.v[item].a = in; }
+    }
+    r->deep--;
+}
+static void entry(struct reader *r, int e, int whole)      /* whole: the place itself is meant, as after & */
+{
+    struct node n = nd(r, e);
+    if (n.k == E_LIT) entry_list(r, n.t, e);
+    if (n.k == E_SET && n.s == W_SET) {      /* v[i] = x, where v[i] has a COUNT: they change together, as (struct ...){x} */
+        entry(r, n.a, 0); entry(r, n.b, 0);
+        struct node x = snd(r, n.a);
+        if (r->bad || x.k != E_MEM || x.s != W_ENTRY) return;
+        int t = typ(r, x.a), note = r->bad ? -1 : with_type(r, map_get(&r->entries, ty(r, real(r, t)).text), W_COUNT);
+        if (note < 0) return;
+        int l = in_braces(r, E_LIT, struct_type_of(r, t), n.b);
+        r->nodes.v[e].a = x.a; r->nodes.v[e].b = l;
+        return;
+    }
+    int in = n.k == E_PAR ? whole : n.k == E_UN && n.s == W_AND || n.k == E_MEM && n.s == W_ENTRY;
+    for (int i = 0, k; !r->bad && (k = kid(r, e, i)) >= 0; i++) entry(r, k, in);
+    if (r->bad || whole || n.k != E_AT && !(n.k == E_UN && n.s == W_MUL) || !is_entry(r, e)) return;
+    int place = make(r, n);
+    r->nodes.v[e] = (struct node){.k = E_MEM, .s = W_ENTRY, .a = place};
+}
+static void entries_in(struct reader *r, int s)
+{
+    if (!s || r->bad) return;
+    if (!deeper(r)) { r->deep--; return; }
+    struct node n = nd(r, s);
+    if (n.k == S_BLOCK || n.k == S_FOR) scope_open(r);
+    if (n.k == S_BLOCK) for (int i = 0; i < n.n; i++) entries_in(r, r->kids.v[n.at + i]);
+    else if (n.k == S_DECL) for (int i = 0; i < n.n; i++) { struct node v = nd(r, r->kids.v[n.at + i]); if (v.a) { if (nd(r, v.a).k == E_INIT) entry_list(r, v.t, v.a); entry(r, v.a, 0); } scope_add(r, v.s, v.t); }
+    else if (n.k == S_FOR) { entries_in(r, n.a); if (n.b) entry(r, n.b, 0); if (n.c) entry(r, n.c, 0); entries_in(r, n.d); }
+    else if (n.k == S_EXPR || n.k == S_RETURN || n.k == S_IF || n.k == S_WHILE || n.k == S_DO || n.k == S_SWITCH) {
+        if (n.a) entry(r, n.a, 0);
+        if (n.k != S_EXPR && n.k != S_RETURN) entries_in(r, n.b);
+        if (n.k == S_IF) entries_in(r, n.c);
+    }
+    if (n.k == S_BLOCK || n.k == S_FOR) scope_close(r);
+    r->deep--;
+}
+static void entries(struct reader *r, int f, int s)      /* the body s of the function number f. What is looked at now keeps its names */
+{
+    struct ints names = TAKE(r->scope), blocks = TAKE(r->blocks); struct type y = ty(r, r->fns.v[f].t);
+    scope_open(r);
+    for (int i = 0; i < y.nparams; i += 2) scope_add(r, r->kids.v[y.params + i], r->kids.v[y.params + i + 1]);
+    entries_in(r, s);
+    free(r->scope.v); free(r->blocks.v);
+    r->scope = names; r->blocks = blocks;
+}
+
+static void entry_globals(struct reader *r)
+{
+    for (size_t i = 0; i < r->values.p.n && !r->bad; i++) {
+        struct pair g = r->values.p.v[i]; int t = g.k < 0 ? -1 : map_get(&r->globals, g.k);
+        if (t >= 0 && nd(r, g.v).k == E_INIT) entry_list(r, t, g.v);
+    }
+}
+
 /* ---- the comparison function of qsort */
 static int is_void_ptr(struct reader *r, int t) { struct type y = ty(r, real(r, t)); if (y.k != Y_PTR || ty(r, t).nnotes) return 0; struct type q = ty(r, real(r, y.to)); return q.k == Y_VOID && q.fixed; }
 static void compares(struct reader *r, int f, int s)      /* the function number f, int f(const void *a, const void *b), with the body s */

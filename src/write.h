@@ -34,6 +34,7 @@ static int spelled(struct reader *r, int t, int name)      /* a declaration of n
     struct type y = ty(r, t);
     if (r->bad) return 0;
     if (y.k == Y_PTR) { int in = FILL(y.fixed ? "*const $" : "*$", name); return spelled(r, y.to, in); }
+    if (y.k == Y_STRUCT && map_has(&r->entries, y.text)) { struct type p = ty(r, map_get(&r->entries, y.text)); int in = FILL(y.fixed ? "*const $" : "*$", name); return spelled(r, p.to, in); }
     if (y.k == Y_FUNC && !y.text) {
         struct type f = ty(r, y.to); size_t from = r->tmp.n; int left = FILL(y.fixed ? "(*const $)(" : "(*$)(", name);
         for (int i = 1; i < f.nparams; i += 2) { int q = spelled(r, r->kids.v[f.params + i], W_NONE); ints_add(&r->tmp, q); }
@@ -229,7 +230,7 @@ static int guards(struct reader *r, int e)      /* a place in a union may only b
     }
     return r->bad ? 0 : join(r, from, " ");
 }
-static int place_plain(struct reader *r, int e) { int x = strip(r, e); struct node n = nd(r, x); if (n.k != E_MEM) return code(r, x); int a = code(r, n.a); return FILL("$.$", a, n.s); }
+static int place_plain(struct reader *r, int e) { int x = strip(r, e); struct node n = nd(r, x); if (n.k != E_MEM) return code(r, x); int a = code(r, n.a); if (n.s == W_ENTRY) return a; return FILL("$.$", a, n.s); }
 static int place_code(struct reader *r, int e)
 {
     int x = strip(r, e);
@@ -1191,6 +1192,7 @@ static int member_code(struct reader *r, int e)
     int q = r->bad || r->w.bare ? 0 : cached(r, e);
     if (q) return q;
     int a = code(r, n.a);
+    if (n.s == W_ENTRY) return a;
     return FILL("$.$", a, n.s);
 }
 static int address(struct reader *r, int x, int with)
@@ -1374,7 +1376,8 @@ static int set_code(struct reader *r, int e)
     if (y.k == Y_PTR) {
         if (z.k == E_MEM) return regrow(r, x, b, n.s);
         if (z.k == E_ID && !scope_get(r, z.s)) no(r, "a pointer in a global");
-        if (z.k != E_ID) no(r, "a pointer in memory can only change together with its length, in one assignment of the struct");
+        if (z.k == E_AT || z.k == E_UN) no(r, "a pointer in a list needs a note that says what it is, after its own star: const char *OWNED TEXT *v");
+        else if (z.k != E_ID) no(r, "a pointer in memory can only change together with its length, in one assignment of the struct");
         if (n.s != W_SET) no(r, "steps a pointer");
         int s = store(r, z.s, real(r, t), b);
         return FILL("({ $ $; })", s, z.s);
@@ -1611,6 +1614,7 @@ static int body_code(struct reader *r, int f)      /* what is in the function nu
     if (r->fns.v[f].body > 1) return r->fns.v[f].body;
     int s = ast(r, f);
     if (!r->bad) s = special(r, f, s);
+    if (!r->bad && r->entries.p.n) entries(r, f, s);
     if (!r->bad) r->fns.v[f].body = s;
     return s;
 }

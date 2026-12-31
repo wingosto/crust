@@ -1257,7 +1257,7 @@ static void returns(struct reader *r, int e, struct state *st)
         return;
     }
     if (is_ptr_type(r, to)) {
-        if (holds(r, real(r, to), H_LENT) && !null(r, e)) {      /* of what came in owned the caller knows it */
+        if (holds(r, target(r, to), H_LENT) && !null(r, e)) {      /* of what came in owned the caller knows it */
             int q = inside(r, e, &st->into); struct type y = ty(r, f);
             for (int i = 0; i < y.nparams; i += 2) { int t = r->kids.v[y.params + i + 1]; if (noted(r, t, W_OWNED) || real_kind(r, t) == Y_STRUCT && holds(r, t, H_OWNED)) { int x = line_of(r, "~", r->kids.v[y.params + i], "", 0, ""); q = set_less(r, q, x); } }
             if (q) { oops_text(r, "returns memory that holds something borrowed"); return; }

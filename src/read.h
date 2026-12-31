@@ -64,6 +64,7 @@ struct reader {
     struct nodes nodes; struct types types; struct ints kids, tmp;
     struct text msg;
     int bad, why, dead, deep;         /* an error: why it is. dead: the whole file is given up */
+    struct map entries;         /* the kinds of pointers with notes that lie in arrays: see entry_type */
     struct map typedefs, structs, fn, consts, globals, enums, enumt, inside, outside, mine_static, hasinit, values;
     struct shapes shapes; struct fns fns; struct nums nums;
     struct ints odd, skipped;         /* skipped: file, why, file, why... */

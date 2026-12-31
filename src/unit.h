@@ -159,6 +159,7 @@ static int convert(struct reader *r, const struct text *run, struct text *out, s
     if (r->bad) { int why = r->why; ints_add(errors, why); return REFUSED; }
     endless(r);
     if (r->bad) { int why = r->why; ints_add(errors, why); return REFUSED; }
+    if (r->entries.p.n) entry_globals(r);
     comparisons(r);
     struct map near = {0}, done = {0}; struct ints todo = {0}, new = {0}; struct places l = {0}; int again = 0;
     touching(r);

@@ -320,6 +320,50 @@ static struct piece_of params(struct reader *r)
     p.n = (int)(r->tmp.n - from); p.at = keep(r, from);
     return p;
 }
+/* const char *OWNED TEXT *v: v leads to pointers with notes of their own. To all rules such a pointer in an array is a struct with one
+ * member, W_ENTRY, and it follows what is true of those. Only when the C is written out is it a pointer again. The struct is named after what is in it. */
+static void entry_name(struct reader *r, struct text *t, int x)
+{
+    int q = real(r, x);
+    struct type y = r->types.v[q];
+    if (r->bad) return;
+    if (y.k == Y_PTR) { entry_name(r, t, y.to); put(t, y.fixed ? " *const" : " *"); return; }
+    if (y.k == Y_FUNC || y.k == Y_FN || y.k == Y_ARR || !y.text) { no(r, "a list of this kind of pointer"); return; }
+    if (y.fixed) put(t, "const ");
+    if (word(&r->names, y.text)[0] == '<') put(t, "struct ");
+    put(t, word(&r->names, y.text));
+}
+static int entry_type(struct reader *r, int t)      /* what lies in an array of t */
+{
+    int q = r->bad ? t : real(r, t);
+    if (r->bad || r->types.v[q].k != Y_PTR || !r->types.v[q].nnotes) return t;
+    struct type y = r->types.v[q]; struct text s = {0}; int fixed = y.fixed, known = 0;
+    entry_name(r, &s, y.to); put(&s, " *");
+    if (noted(r, q, W_OWNED)) { put(&s, " OWNED"); known++; }
+    if (noted(r, q, W_OPT)) { put(&s, " OPT"); known++; }
+    if (noted(r, q, W_TEXT)) { put(&s, " TEXT"); known++; }
+    for (int i = 0; i < y.nnotes && !r->bad; i += 2) {
+        if (r->kids.v[y.notes + i] != W_COUNT) continue;
+        struct num n = fold(r, r->kids.v[y.notes + i + 1]);
+        if (!n.ok || n.neg) { no(r, "COUNT for a pointer in a list has to be a fixed number: put the pointer in a struct with its length, and make a list of those"); break; }
+        char b[32]; snprintf(b, sizeof b, " COUNT(%llu)", n.v); put(&s, b); known++;
+    }
+    if (known * 2 != y.nnotes) no(r, "a pointer in a list can be OWNED, OPT, TEXT and COUNT");
+    int text = name_of(&r->names, &s);
+    free(s.v);
+    if (r->bad) return t;
+    if (!map_has(&r->entries, text)) {
+        struct type in = y; size_t from = r->tmp.n;
+        in.fixed = 0; in.twin = 0;
+        int m = type_new(r, in);
+        ints_add(&r->tmp, W_ENTRY); ints_add(&r->tmp, m);
+        struct members one = {0};
+        one.n = 2; one.at = keep(r, from);
+        int k = shapes_add(&r->shapes, one);
+        map_set(&r->structs, text, k); map_set(&r->entries, text, m);
+    }
+    return type_new(r, (struct type){.k = Y_STRUCT, .text = text, .fixed = fixed});
+}
 /* [n][m]... around the type base. The sizes are read into tmp first: the last one is the innermost. */
 static void sizes(struct reader *r, int open)
 {
@@ -327,6 +371,7 @@ static void sizes(struct reader *r, int open)
 }
 static int arrays(struct reader *r, int base, size_t from)
 {
+    if (r->tmp.n > from) base = entry_type(r, base);
     while (r->tmp.n > from) { r->tmp.n--; struct type y = {.k = Y_ARR, .to = base, .size = r->tmp.v[r->tmp.n]}; base = type_new(r, y); }
     return base;
 }
@@ -354,19 +399,29 @@ static struct decl pointer_to(struct reader *r, int base, int need)      /* (*na
 }
 static struct decl declarator_(struct reader *r, int base, int need)
 {
-    struct decl d = {0}; size_t from = r->tmp.n;
+    struct decl d = {0}; size_t from = r->tmp.n; int inner = 0;
     while (!r->bad && cur(r) == W_MUL) {
         take(r);
+        base = entry_type(r, base);
+        if (r->bad) return d;
         struct type y = {.k = Y_PTR, .to = base};
         if (r->types.v[base].k == Y_NAMED) { int q = real(r, base); if (r->types.v[q].k == Y_FN) { y.k = Y_FUNC; y.to = q; } }
         while (!r->bad && (flags_of(cur(r)) & QUAL || cur(r) == W_VOLATILE)) y.fixed |= take(r) == W_CONST;
+        if (flags_of(cur(r)) & NOTE) {      /* *OWNED: of this pointer, as in *const */
+            struct piece_of n = notes(r);
+            while (!r->bad && flags_of(cur(r)) & QUAL) y.fixed |= take(r) == W_CONST;
+            if (y.k != Y_PTR) no(r, "a note in the middle of this type");
+            y.notes = n.at; y.nnotes = n.n; inner = n.n;
+        } else inner = 0;
         base = type_new(r, y);
     }
     attributes(r);
     if (r->bad) return d;
+    if (inner && cur(r) == W_LPAR) { no(r, "a note in the middle of this type"); return d; }
     if (cur(r) == W_LPAR && (next(r) == W_MUL || next(r) == W_LPAR || next(r) == W_ATTRIBUTE)) return pointer_to(r, base, need);
     d.name = cur_kind(r) == T_ID && !(flags_of(cur(r)) & NOTE) && cur(r) != W_ATTRIBUTE ? named(r) : W_NONE;
     if (!d.name && need) no(r, "expected a name");
+    if (inner && cur(r) == W_LPAR) { no(r, "notes about the result of a function come after its parameters"); return d; }
     if (cur(r) == W_LPAR && !r->bad) {
         struct type y = {.k = Y_FN, .to = base}; struct piece_of p = params(r);
         attributes(r);
@@ -380,6 +435,7 @@ static struct decl declarator_(struct reader *r, int base, int need)
     struct piece_of n = notes(r);
     attributes(r);
     if (r->bad) return d;
+    if (n.n && inner && r->types.v[base].k == Y_PTR) { no(r, "notes in two places"); return d; }
     if (n.n) {
         for (int i = 0; i < n.n; i += 2) r->threaded |= r->kids.v[n.at + i] == W_GUARDED;
         struct type y = r->types.v[base]; y.twin = 0;
@@ -784,7 +840,7 @@ static void reader_free(struct reader r)      /* after owners_clear */
 {
     owners_free(r.o); writer_free(r.w);
     names_free(r.names); free(r.text.v); free(r.t.v); free(r.nodes.v); free(r.types.v); free(r.kids.v); free(r.tmp.v); free(r.msg.v);
-    map_free(r.typedefs); map_free(r.structs); map_free(r.fn); map_free(r.consts); map_free(r.globals); map_free(r.enums); map_free(r.enumt); map_free(r.inside); map_free(r.outside);
+    map_free(r.entries); map_free(r.typedefs); map_free(r.structs); map_free(r.fn); map_free(r.consts); map_free(r.globals); map_free(r.enums); map_free(r.enumt); map_free(r.inside); map_free(r.outside);
     map_free(r.mine_static); map_free(r.hasinit); map_free(r.values); map_free(r.mine); map_free(r.vec);
     free(r.shapes.v); free(r.fns.v); free(r.nums.v); free(r.odd.v); free(r.skipped.v);
     map_free(r.seen); free(r.trusted.v); map_free(r.lib); map_free(r.known); map_free(r.used); free(r.scope.v); free(r.blocks.v);

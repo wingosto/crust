@@ -186,7 +186,7 @@ int main(void) {
 def run(a, **k):
     try: r = subprocess.run(a, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=100, **k); return r.returncode, r.stdout, r.stderr
     except subprocess.TimeoutExpired: return -1, 'TIMEOUT', ''
-def one(n):
+def one(n, G=G, B=B):
     good = n in G; text, want = (G[n], '') if good else B[n]
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         (Path(d) / 'a.c').write_text(text, encoding='utf-8'); x = str(Path(d) / 'a.exe')
@@ -202,9 +202,10 @@ def helpers(o):
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         (Path(d) / 'h.c').write_text(HELPERS, encoding='utf-8'); x = str(Path(d) / 'h.exe'); g = run(['gcc', '-w', o, 'h.c', '-o', x], cwd=d)
         r = run([x]) if not g[0] else g; return r[0] == 0 and 'all right' in r[1], 'helpers' + o, r[1][:200] + r[2][:300]
-if __name__ == '__main__':
-    tool.ready(); names = [n for n in [*G, *B] if not sys.argv[1:] or n in sys.argv[1:]]
-    with ThreadPoolExecutor(6) as ex: L = [ex.submit(helpers, o) for o in ('-O0', '-O3') if not sys.argv[1:]]; X = list(ex.map(one, names)) + [f.result() for f in L]
+def main(G, B, args, own):
+    tool.ready(); names = [n for n in [*G, *B] if not args or n in args]
+    with ThreadPoolExecutor(6) as ex: L = [ex.submit(helpers, o) for o in ('-O0', '-O3') if own and not args]; X = list(ex.map(lambda n: one(n, G, B), names)) + [f.result() for f in L]
     for ok, n, t in X:
-        if not ok or sys.argv[1:]: print('ok   ' if ok else 'WRONG', n, '|', t)
-    print(sum(bool(x[0]) for x in X), 'of', len(X), f'right, {time.time() - T0:.0f} s'); raise SystemExit(any(not x[0] for x in X))
+        if not ok or args: print('ok   ' if ok else 'WRONG', n, '|', t)
+    print(sum(bool(x[0]) for x in X), 'of', len(X), f'right, {time.time() - T0:.0f} s'); return any(not x[0] for x in X)
+if __name__ == '__main__': raise SystemExit(main(G, B, sys.argv[1:], 1))

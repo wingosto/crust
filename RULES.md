@@ -30,6 +30,7 @@ It works as in Rust:
 | `GIVES(c)` | function | What is true of the result, called `it`. |
 | `ATMOST(n)` | member | Never more than `n`. |
 | `WHEN(c)` | union member | May only be used while `c` is true. What `c` looks at changes only together with the whole struct. |
+| `*OWNED`, `*TEXT`... | after a star | What the pointers in a list are: see [Lists of pointers](#lists-of-pointers). |
 | `STAYS` | pointer member | Is set once, when the struct is made. After that neither the pointer nor, through it, what it points to can be changed. |
 | `UNSAFE` | function | Not checked, trusted, and always listed. Like `unsafe` in Rust. |
 
@@ -73,6 +74,27 @@ that the function changes. An argument that the call itself may change is read o
     - `strtod(s, &end)`, `strtol(s, &end, 10)` and the rest of that family: `end` points into `s`. `NULL` is fine too.
     - `memchr(v, c, n)` gives a pointer into `v`, which has to be an array of `char`.
     - `div(a, b)`, `ldiv` and `lldiv`: the program stops if `b` is 0.
+
+## Lists of pointers
+
+A note after a star is about that pointer, as with `*const`. So a list that owns its texts is:
+
+```c
+struct names { const char *OWNED OPT TEXT *v OWNED OPT COUNT(cap); size_t n, cap; };
+
+l->v[i] = strdup("ann");                 /* the list owns it now */
+const char *s = l->v[i];                 /* borrowed, until the list changes */
+free(TAKE(l->v[i]));                     /* takes it out, and leaves NULL */
+const char *last OWNED = TAKE(l->v[n]);
+```
+
+- Every entry follows the rules of a pointer in a struct. It can be `OWNED`, `OPT`, `TEXT` and `COUNT(8)`: a `COUNT` has to be a fixed number here. For rows of
+  different lengths, make a list of structs with a pointer and a length.
+- It works for arrays too, `struct node *OWNED OPT child[4];`, and for a pointer that a function fills in: `void make(const char *OWNED OPT TEXT *out)`, called with `&l->v[i]`.
+- A list of borrowed pointers has a note as well: `int *OPT v[2]`, or `const char *TEXT days[] = {"mon", "tue"}`.
+- Freeing the list does not free what is in it, as in C: free the entries first. Forgetting that is a leak, not an error.
+- A function that only reads the list takes `const char *OWNED OPT TEXT const *v COUNT(n)`. The comparison function of `qsort` casts to the same.
+- A list whose entries have no notes can only be read.
 
 ## Threads
 
@@ -189,7 +211,7 @@ push(&l, 5);
 
 ## Safe code that is refused today
 
-`pthread_create` and `CreateThread` (use `parallel()`), `goto` backwards, arrays of pointers that change, borrowed pointers in globals, arrays whose size is not
+`pthread_create` and `CreateThread` (use `parallel()`), `goto` backwards, arrays of pointers without notes that change, the address of a local pointer (`&p`), borrowed pointers in globals, arrays whose size is not
 constant, structs with a flexible array at the end, unions without `WHEN`, `bsearch` and functions of your own that take `void *`,
 a borrowed pointer to something that may end in the list of an array (`struct s a[1] = {{&x}};`: start with `{0}`, then `a[0] = (struct s){&x};`),
 a whole struct with pointers as one value in the list of an array or a global (`struct s a[1] = {b};`: use `a[0] = b;`),
