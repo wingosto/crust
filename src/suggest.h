@@ -727,20 +727,26 @@ static int stars(struct reader *r, int t)      /* how far before the name the in
     int k = real_kind(r, to_of(r, y.to));
     return k == Y_PTR || k == Y_FN || k == Y_NONE ? 0 : y.k == Y_PTR ? 2 : 1;
 }
-static void put_inner(struct reader *r, struct text *w, int t, struct uses u)
+static void put_inner(struct reader *r, struct text *w, int t, struct uses u, struct uses made)
 {
-    if (u.index || u.steps || u.unknown && !u.text) return;      /* rows: those have no notes yet */
+    if (u.index || u.steps || u.unknown && !u.text) {      /* rows: as long as one number, or nobody knows */
+        struct uses b = made.votes > 0 && (made.best || made.more > 1) ? made : u;
+        long long more = at_least(r, b.best, b.more);
+        if (b.votes <= 0 || b.weak || b.best && (nd(r, b.best).k != E_ID || more) || !b.best && (more <= 1 || made.votes <= 0)) return;      /* v[i][1] says too little */
+        put(w, u.owned ? "OWNED OPT " : u.null ? "OPT " : ""); put(w, "COUNT("); put_limit(r, w, b.best, more); put(w, ") ");
+        return;
+    }
     int in = to_of(r, ty(r, t).to), text = u.text && is_char(r, in) && ty(r, in).fixed;
     put(w, u.owned ? "OWNED OPT " : u.null ? "OPT " : ""); put(w, text ? "TEXT " : "");      /* right after the star */
 }
-static void inner_uses(struct reader *r, struct guess *g, int name, struct uses *u)
+static void inner_uses(struct reader *r, struct guess *g, int name, struct uses *u, struct uses *made)
 {
-    struct uses here = {0}, made = {0};
+    struct uses here = {0};
     g->inner = 1;
     uses_in(r, g, g->body, name, &here);
     add_uses(r, u, here);
-    put_in_member(r, g, name, u, &made);
-    u->index |= made.votes > 0;
+    put_in_member(r, g, name, u, made);
+    u->index |= made->votes > 0;
     g->inner = 0;
 }
 static void guess_inner(struct reader *r, const struct index *x, struct edits *out)
@@ -750,8 +756,8 @@ static void guess_inner(struct reader *r, const struct index *x, struct edits *o
         if (r->fns.v[f].name == W_MAIN || !look_at(r, (int)f, &g)) continue;
         struct type y = ty(r, r->fns.v[f].t);
         for (int i = 0; i < y.nparams; i += 2) {
-            int name = r->kids.v[y.params + i], t = r->kids.v[y.params + i + 1], back = stars(r, t); struct uses u = {0}; struct text w = {0};
-            if (name && back == 2) { inner_uses(r, &g, name, &u); put_inner(r, &w, t, u); note_at(r, out, (int)f, name, back, &w); }
+            int name = r->kids.v[y.params + i], t = r->kids.v[y.params + i + 1], back = stars(r, t); struct uses u = {0}, made = {0}; struct text w = {0};
+            if (name && back == 2) { inner_uses(r, &g, name, &u, &made); put_inner(r, &w, t, u, made); note_at(r, out, (int)f, name, back, &w); }
             free(w.v);
         }
         looked(r, g);
@@ -759,16 +765,16 @@ static void guess_inner(struct reader *r, const struct index *x, struct edits *o
     for (size_t k = 0; k + 1 < r->bodies.n; k += 2) {
         int shape = r->bodies.v[k]; struct members m = r->shapes.v[shape];
         for (int i = 0; i < m.n; i += 2) {
-            int name = r->kids.v[m.at + i], t = r->kids.v[m.at + i + 1], back = stars(r, t); struct uses u = {0}; struct text w = {0};
+            int name = r->kids.v[m.at + i], t = r->kids.v[m.at + i + 1], back = stars(r, t); struct uses u = {0}, made = {0}; struct text w = {0};
             size_t at = back ? spot_in(r, shape, name, back) : 0;
             for (size_t f = 0; at && f < r->fns.n; f++) {
                 struct guess g = {0};
                 if (!map_has(&x->uses, name * x->fns + (int)f) || !look_at(r, (int)f, &g)) continue;
                 g.mem = name; g.shape = shape;
-                inner_uses(r, &g, name, &u);
+                inner_uses(r, &g, name, &u, &made);
                 looked(r, g);
             }
-            if (at) { put_inner(r, &w, t, u); say_so(r, out, at, &w); }
+            if (at) { put_inner(r, &w, t, u, made); say_so(r, out, at, &w); }
             free(w.v);
         }
     }

@@ -68,6 +68,9 @@ jobs:
       - name: Attacks by hand on the notes, and between files
         if: ${{ !cancelled() }}
         run: python ci.py tests9.py
+      - name: Lists of rows
+        if: ${{ !cancelled() }}
+        run: python ci.py tests10.py
       - name: The command, over and over
         if: ${{ !cancelled() }}
         run: python ci.py again.py 45
@@ -89,6 +92,9 @@ jobs:
       - name: Random attacks on a pointer and its length
         if: ${{ !cancelled() && runner.os != 'macOS' }}
         run: python ci.py attack_pairs.py 60 ${{ github.run_number }}
+      - name: Random attacks on lists of rows
+        if: ${{ !cancelled() && runner.os != 'macOS' }}
+        run: python ci.py attack_rows.py 60 ${{ github.run_number }}
       - name: Random attacks between files
         if: ${{ !cancelled() && runner.os != 'macOS' }}
         run: python ci.py attack_files.py 60 ${{ github.run_number }}

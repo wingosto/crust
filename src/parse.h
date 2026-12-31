@@ -346,6 +346,7 @@ static int entry_type(struct reader *r, int t)      /* what lies in an array of 
     for (int i = 0; i < y.nnotes && !r->bad; i += 2) {
         if (r->kids.v[y.notes + i] != W_COUNT) continue;
         struct num n = fold(r, r->kids.v[y.notes + i + 1]);
+        if (!n.ok && !r->row) { r->row = r->kids.v[y.notes + i + 1]; put(&s, " COUNT(its row)"); known++; continue; }      /* the pointer to the list says how long: K_ROWS */
         if (!n.ok || n.neg) { no(r, "COUNT for a pointer in a list has to be a fixed number: put the pointer in a struct with its length, and make a list of those"); break; }
         char b[32]; snprintf(b, sizeof b, " COUNT(%llu)", n.v); put(&s, b); known++;
     }
@@ -356,6 +357,10 @@ static int entry_type(struct reader *r, int t)      /* what lies in an array of 
     if (!map_has(&r->entries, text)) {
         struct type in = y; size_t from = r->tmp.n;
         in.fixed = 0; in.twin = 0;
+        if (r->row) {
+            for (int i = 0; i < y.nnotes; i += 2) { int k = r->kids.v[y.notes + i], v = k == W_COUNT ? leaf(r, E_ID, W_ROW) : r->kids.v[y.notes + i + 1]; ints_add(&r->tmp, k); ints_add(&r->tmp, v); }
+            in.notes = keep(r, from);
+        }
         int m = type_new(r, in);
         ints_add(&r->tmp, W_ENTRY); ints_add(&r->tmp, m);
         struct members one = {0};
@@ -372,7 +377,11 @@ static void sizes(struct reader *r, int open)
 }
 static int arrays(struct reader *r, int base, size_t from)
 {
-    if (r->tmp.n > from) base = entry_type(r, base);
+    if (r->tmp.n > from) {
+        r->row = 0; base = entry_type(r, base);
+        if (r->row) no(r, "COUNT for a pointer in an array has to be a fixed number: put the pointer in a struct with its length, and make an array of those");
+        r->row = 0;
+    }
     while (r->tmp.n > from) { r->tmp.n--; struct type y = {.k = Y_ARR, .to = base, .size = r->tmp.v[r->tmp.n]}; base = type_new(r, y); }
     return base;
 }
@@ -402,8 +411,9 @@ static struct decl declarator_(struct reader *r, int base, int need)
 {
     struct decl d = {0}; size_t from = r->tmp.n; int inner = 0;
     while (!r->bad && cur(r) == W_MUL) {
-        take(r);
+        take(r); r->row = 0;
         base = entry_type(r, base);
+        int row = r->row; r->row = 0;
         if (r->bad) return d;
         struct type y = {.k = Y_PTR, .to = base};
         if (r->types.v[base].k == Y_NAMED) { int q = real(r, base); if (r->types.v[q].k == Y_FN) { y.k = Y_FUNC; y.to = q; } }
@@ -414,6 +424,11 @@ static struct decl declarator_(struct reader *r, int base, int need)
             if (y.k != Y_PTR) no(r, "a note in the middle of this type");
             y.notes = n.at; y.nnotes = n.n; inner = n.n;
         } else inner = 0;
+        if (row) {
+            size_t old = r->tmp.n;
+            tmp_notes(r, y); tmp_pair(r, old, W_K_ROWS, row);
+            y.nnotes = (int)(r->tmp.n - old); y.notes = keep(r, old);
+        }
         base = type_new(r, y);
     }
     attributes(r);
@@ -427,7 +442,15 @@ static struct decl declarator_(struct reader *r, int base, int need)
         struct type y = {.k = Y_FN, .to = base}; struct piece_of p = params(r);
         attributes(r);
         struct piece_of n = notes(r);
-        y.params = p.at; y.nparams = p.n; y.notes = n.at; y.nnotes = n.n; d.t = type_new(r, y);
+        y.params = p.at; y.nparams = p.n; y.notes = n.at; y.nnotes = n.n;
+        struct type out = r->types.v[base];
+        if (!r->bad && out.k == Y_PTR && noted(r, base, W_K_ROWS)) {      /* the function says it, as all else about its result */
+            size_t old = r->tmp.n; int row = r->kids.v[out.notes + 1];
+            tmp_notes(r, y); tmp_pair(r, old, W_K_ROWS, row);
+            y.nnotes = (int)(r->tmp.n - old); y.notes = keep(r, old);
+            out.notes = 0; out.nnotes = 0; out.twin = 0; y.to = type_new(r, out);
+        }
+        d.t = type_new(r, y);
         return d;
     }
     sizes(r, 1);
@@ -440,7 +463,7 @@ static struct decl declarator_(struct reader *r, int base, int need)
     if (n.n) {
         for (int i = 0; i < n.n; i += 2) r->threaded |= r->kids.v[n.at + i] == W_GUARDED;
         struct type y = r->types.v[base]; y.twin = 0;
-        if (noted(r, base, W_ATOM)) {
+        if (noted(r, base, W_ATOM) || noted(r, base, W_K_ROWS)) {
             tmp_notes(r, y);
             for (int i = 0; i < n.n; i += 2) { int k = r->kids.v[n.at + i], v = r->kids.v[n.at + i + 1]; tmp_pair(r, from, k, v); }
             n.n = (int)(r->tmp.n - from); n.at = keep(r, from);

@@ -35,7 +35,7 @@
     X(N_OWNED, "__owned__", NOTE) X(N_OPT, "__opt__", NOTE) X(N_FIXED, "__fixed__", NOTE) X(N_ENDS, "__ends__", NOTE) X(N_STAYS, "__stays__", NOTE) X(N_UNSAFE, "__unsafe__", NOTE) X(N_TEXT, "__text__", NOTE) X(N_GONE, "__gone__", NOTE) \
     X(N_TAKE, "__take__", 0) \
     X(COUNT, "count", 0) X(WHEN, "when", 0) X(OWNED, "owned", 0) X(OPT, "opt", 0) X(TEXT, "text", 0) X(STAYS, "stays", 0) X(FROM, "from", 0) X(GUARDED, "guarded", 0) \
-    X(ENTRY, "an entry of the list", 0) X(BITS, "bits", 0) X(ATOM, "atomic", 0) X(INNER, "<inner>", 0) X(ANONYMOUS, "anonymous", 0) X(MUTEX, "struct mutex_", 0) X(CONDITION, "struct condition_", 0) \
+    X(ENTRY, "an entry of the list", 0) X(ROW, "the length of its row", 0) X(K_ROWS, "rows", 0) X(BITS, "bits", 0) X(ATOM, "atomic", 0) X(INNER, "<inner>", 0) X(ANONYMOUS, "anonymous", 0) X(MUTEX, "struct mutex_", 0) X(CONDITION, "struct condition_", 0) \
     X(SIZEOF, "sizeof", VECWORD) X(IF, "if", 0) X(ELSE, "else", 0) X(WHILE, "while", 0) X(FOR, "for", 0) X(DO, "do", 0) X(SWITCH, "switch", 0) X(CASE, "case", 0) X(DEFAULT, "default", 0) \
     X(BREAK, "break", 0) X(CONTINUE, "continue", 0) X(GOTO, "goto", 0) X(RETURN, "return", 0) \
     X(UNUSED, "unused", HARMLESS) X(MAYBE_UNUSED, "maybe_unused", HARMLESS) X(USED, "used", HARMLESS) X(NOINLINE, "noinline", HARMLESS) X(ALWAYS_INLINE, "always_inline", HARMLESS) X(COLD, "cold", HARMLESS) X(HOT, "hot", HARMLESS) \

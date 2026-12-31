@@ -50,7 +50,7 @@ B = {
 'unnoted': (H + 'int main(int argc, char **argv) { (void)argv; (void)argc; const char **v = calloc(2, sizeof *v); if (!v) return 1; ' + E + '*w = v; w[0] = strdup("a"); return 0; }\n', ''),
 'fn': (H + 'char *OWNED f(void) { return strdup("a"); }\nint main(void) { return 0; }\n', 'after its parameters'),
 'twice': (H + 'int main(int argc, char **argv) { (void)argv; (void)argc; char *OWNED s OWNED = strdup("a"); free(s); return 0; }\n', 'two places'),
-'rows_n': (H + 'int main(int argc, char **argv) { (void)argv; (void)argc; int *OWNED COUNT(argc) *m = calloc(2, sizeof *m); free(m); return 0; }\n', 'fixed number'),
+'rows_n': (H + 'int main(int argc, char **argv) { (void)argv; (void)argc; int *OWNED COUNT(argc) *m = calloc(2, sizeof *m); free(m); return 0; }\n', 'has to be OWNED'),
 'deep': (H + 'int main(int argc, char **argv) { (void)argv; (void)argc; ' + E + '*OWNED OPT COUNT(2) t[2] = {0}; t[0] = calloc(2, sizeof *t[0]); const char *s = 0; if (t[0]) { t[0][1] = strdup("a"); s = t[0][1]; free((char *)TAKE(t[0][1])); } if (s) puts(s); free(TAKE(t[0])); return 0; }\n', 'is used'),
 'find_stale': (H + N + 'static const char *find(const names *l) FROM(l) OPT TEXT { return l->n ? l->v[0] : NULL; }\nint main(int argc, char **argv) { (void)argv; (void)argc; names l = {0}; add(&l, "a"); const char *q = find(&l); add(&l, "b"); if (q) puts(q); drop(l); return 0; }\n', 'is used'),
 'stale_step': (H + N + 'int main(int argc, char **argv) { (void)argv; (void)argc; names l = {0}; add(&l, "a"); ' + E + '*p = &l.v[0]; add(&l, "b"); if (*p) puts(*p); drop(l); return 0; }\n', 'is used'),

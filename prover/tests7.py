@@ -31,6 +31,7 @@ C = {
 'room': ('struct v { size_t n, cap; int *p; };\nint f(struct v *s, int x) { if (s->n == s->cap) return 0; s->p[s->n++] = x; return 1; }\nstruct v make(size_t many) { int *p = calloc(many, sizeof *p); if (!p) abort(); return (struct v){0, many, p}; }\nvoid drop(struct v *s) { free(s->p); *s = (struct v){0}; }', 'struct v s = make(1); printf("%d", f(&s, 1)); printf("%d", f(&s, 2)); drop(&s);', 'struct v { size_t n, cap; int *p OWNED OPT COUNT(cap); };'),
 'words': ('struct w { const char *name; int k; };\nvoid f(const struct w *w) { printf("%s %d", w->name, w->k); }', 'struct w w = {"ann", 3}; f(&w);', 'struct w { const char *name TEXT; int k; };'),
 'slots': ('struct t { int *v[4]; };\nvoid f(struct t *t, int i) { t->v[i] = malloc(sizeof(int)); if (t->v[i]) *t->v[i] = i; }\nvoid drop(struct t *t) { for (int i = 0; i < 4; i++) { free(t->v[i]); t->v[i] = NULL; } }', 'struct t t = {0}; f(&t, 2); if (t.v[2]) printf("%d", *t.v[2]); drop(&t);', 'struct t { int *OWNED OPT v[4]; };'),
+'rows': ('struct g { int n; int **e; };\nvoid f(struct g *g, int n) { g->n = n; g->e = malloc(n * sizeof *g->e); if (!g->e) abort(); for (int i = 0; i < n; i++) { g->e[i] = calloc(n, sizeof(int)); if (!g->e[i]) abort(); } }\nint sum(struct g *g) { int s = 0; for (int i = 0; i < g->n; i++) for (int j = 0; j < g->n; j++) s += g->e[i][j]; return s; }', 'struct g g = {0}; f(&g, 3); g.e[1][2] = 5; printf("%d", sum(&g));', 'struct g { int n; int *OWNED OPT COUNT(n) *e OWNED OPT COUNT(n); };'),
 'out': ('struct p { int k; };\nint f(struct p **out, int k) { *out = malloc(sizeof(struct p)); if (!*out) return 0; (*out)->k = k; return 1; }', 'struct p *p = NULL; if (f(&p, 4) && p) printf("%d", p->k); free(p);', 'int f(struct p *OWNED OPT *out, int k)'),
 'copy': ('char *f(char *to, const char *from, size_t size) { size_t i; for (i = 0; i < size - 1 && from[i]; i++) to[i] = from[i]; to[i] = 0; return to; }', 'char b[4]; printf("%s", f(b, "abcdef", 4));', 'char *f(char *to COUNT(size), const char *from TEXT, size_t size) FROM(to) TEXT'),
 'literal': ('const char *f(int k) { if (k == 1) return "one"; return "many"; }', 'puts(f(1)); puts(f(2));', 'const char *f(int k) FROM(0) TEXT'),
@@ -92,7 +93,7 @@ def one(X, d, name):
     new = open(b).read()
     if want not in new: return name, 'other notes: ' + '\n'.join(l for l in new.splitlines() if ' f(' in l or '*f(' in l)[:300]
     plain = new.replace('#include "notes.h"\n', '', 1)
-    plain = plain.replace('*OWNED OPT ', '*')
+    plain = plain.replace('*OWNED OPT COUNT(n) *', '**').replace('*OWNED OPT ', '*')
     for w in (' COUNT(', ' TEXT', ' OWNED', ' OPT', ' FROM('):
         while w in plain:
             i = plain.index(w); j = i + len(w)

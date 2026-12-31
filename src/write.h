@@ -91,10 +91,97 @@ static int shrinks(struct reader *r, int t)      /* a struct with something that
 
 /* ---- the notes of members */
 static int in_union(struct reader *r, int e) { struct node n = nd(r, e); return n.k == E_MEM && kind_at(r, n.a) == Y_UNION; }
+/* ---- rows. In int *COUNT(m) *a the pointer a says K_ROWS(m), and each entry COUNT(ROW): NULL, or at least that long. Where the length of a row is not known here, that is an error. */
+static int long_rows(struct reader *r, int t)      /* t is an entry with such a COUNT */
+{
+    struct type y = ty(r, real(r, t)); int in = y.k == Y_STRUCT ? map_get(&r->entries, y.text) : -1, c = in > 0 ? with_type(r, in, W_COUNT) : -1;
+    return c > 0 && snd(r, c).k == E_ID && snd(r, c).s == W_ROW;
+}
+static int about(struct reader *r, int c, int e);
+static int rows_of(struct reader *r, int e)      /* how long the rows are where e points. -1: all of them are NULL. 0: not known */
+{
+    if (r->bad) return 0;
+    e = strip(r, e); struct node n = nd(r, e);
+    if (null(r, e)) return -1;
+    if (n.k == E_ID && map_has(&r->w.temps, n.s)) return rows_of(r, map_get(&r->w.temps, n.s));
+    if (n.k == E_ID && map_has(&r->w.rows, n.s)) return map_get(&r->w.rows, n.s);
+    if (n.k == E_ID) { int t = scope_get(r, n.s), c = t ? with_type(r, t, W_K_ROWS) : 0; return c > 0 ? c : 0; }
+    if (n.k == E_MEM) { int t = typ(r, e), c = r->bad || in_union(r, e) ? 0 : with_type(r, t, W_K_ROWS); return c > 0 ? about(r, c, e) : 0; }
+    if (n.k == E_CAST || n.k == E_BIN && n.s == W_ADD) return rows_of(r, n.a);
+    if (n.k == E_UN && n.s == W_AND) { struct node x = snd(r, n.a); return x.k == E_AT ? rows_of(r, x.a) : 0; }
+    if (n.k == E_IF) {
+        int a = rows_of(r, n.b), b = rows_of(r, n.c);
+        if (!a || !b) return 0;
+        return a < 0 ? b : b < 0 || same_expr(r, a, b, 0, 0) ? a : make(r, (struct node){.k = E_IF, .a = n.a, .b = a, .c = b});
+    }
+    if (n.k != E_CALL) return 0;
+    if (knows(r, e, W_F_MALLOC) || knows(r, e, W_F_CALLOC)) return -1;
+    if (knows(r, e, W_F_REALLOC) || knows(r, e, W_N_TAKE)) return rows_of(r, arg(r, n, 0));
+    int f = callee(r, e), c = r->bad ? 0 : with_type(r, f, W_K_ROWS); struct type y = ty(r, f); struct map m = {0};
+    if (c <= 0) return 0;
+    for (int i = 0; i * 2 < y.nparams && i < n.n; i++) map_set(&m, r->kids.v[y.params + i * 2], r->kids.v[n.at + i]);
+    c = subst(r, c, &m);
+    map_free(m);
+    return c;
+}
+static int steady_row(struct reader *r, int c)      /* nothing in this function can change the number c */
+{
+    struct ints all = {0}; int ok = 1;
+    walk(r, c, &all);
+    for (size_t i = 0; i < all.n && ok; i++) {
+        struct node n = nd(r, all.v[i]); int t = n.k == E_ID ? scope_get(r, n.s) : 0, g = n.k == E_ID && !t ? map_get(&r->globals, n.s) : -1;
+        if (n.k == E_ID) ok = t ? real_kind(r, t) == Y_INT && !map_has(&r->o.set_ids, n.s) && !map_has(&r->o.aimed, n.s) : map_has(&r->enums, n.s) || g >= 0 && ty(r, real(r, g)).fixed && real_kind(r, g) == Y_INT;
+        else ok = n.k == E_NUM || n.k == E_CHR || n.k == E_PAR || n.k == E_BIN || n.k == E_SIZET || n.k == E_CAST;
+    }
+    free(all.v);
+    return ok;
+}
+static void same_row(struct reader *r, int c) { if (c > 0 && !r->bad && !steady_row(r, c)) no(r, "the length of a row may only name numbers that do not change in the function: copy it to a const int first"); }
+static int need(struct reader *r, int c, const char *key TEXT, int name, int node); static int code(struct reader *r, int e);
+static int row_fit(struct reader *r, int want, int e, int exact)      /* what has to be true for the rows of e to go where they are `want` long. 0: nothing */
+{
+    if (r->bad || want <= 0) return 0;
+    int x = strip(r, e), k = rows_of(r, x);
+    if (r->bad || k < 0) return 0;
+    if (!k) { no(r, "how long the rows are is not known here: it takes a list from malloc, or one whose entries have a COUNT too"); return 0; }
+    while (nd(r, x).k == E_CAST || nd(r, x).k == E_ID && map_has(&r->w.temps, nd(r, x).s)) { int in = nd(r, x).k == E_CAST ? nd(r, x).a : map_get(&r->w.temps, nd(r, x).s); x = strip(r, in); }
+    if (nd(r, x).k == E_CALL && !knows(r, x, W_F_REALLOC) && !knows(r, x, W_N_TAKE) && !steady_row(r, k)) { no(r, "the length of a row goes to a function that makes the list: it may only name numbers that do not change here. Copy it to a const int first"); return 0; }
+    if (same_expr(r, k, want, 0, 0)) return 0;
+    int a = code(r, k), b = code(r, want), q = FILL(exact ? "(size_t)($) == (size_t)($)" : "(size_t)($) >= (size_t)($)", a, b);
+    return need(r, q, "rows", 0, e);
+}
+static int is_row(struct reader *r, int x)      /* the list that x says the length of the rows of */
+{
+    struct node n = nd(r, x);
+    if (r->bad || n.k != E_MEM) return 0;
+    int t = typ(r, n.a); struct members m = members(r, t);
+    for (int i = 0; i < m.n && !r->bad; i += 2) { int c = with_type(r, r->kids.v[m.at + i + 1], W_K_ROWS); if (c > 0 && snd(r, c).s == n.s) return r->kids.v[m.at + i]; }
+    return 0;
+}
+static int length(struct reader *r, int e);
+static int row_change(struct reader *r, int x)      /* x becomes w_: it gets smaller, or all rows are NULL */
+{
+    struct node n = nd(r, x); size_t from = r->tmp.n;
+    if (r->bad || n.k != E_MEM) return 0;
+    int t = typ(r, n.a); struct members m = members(r, t);
+    for (int i = 0; i < m.n && !r->bad; i += 2) {
+        int c = with_type(r, r->kids.v[m.at + i + 1], W_K_ROWS);
+        if (c <= 0 || snd(r, c).s != n.s) continue;
+        int p = pairs_of(r, E_MEM, r->kids.v[m.at + i], n.a, 0), l = length(r, p), g = code(r, p), old = code(r, x), q = FILL("(size_t)w_ <= (size_t)($) || BARE_($, $)", old, g, l);
+        q = need(r, q, "rowlen", 0, x); q = FILL("$;", q);
+        ints_add(&r->tmp, q);
+    }
+    if (r->tmp.n == from || r->bad) { r->tmp.n = from; return 0; }
+    return join(r, from, " ");
+}
 static void member_map(struct reader *r, int own, struct map *out)      /* what the names in a note stand for: members of this struct */
 {
     int t = typ(r, own); struct members m = members(r, t);
     if (r->bad) return;
+    if (long_rows(r, t)) {
+        struct node p = snd(r, own); int k = p.k == E_AT || p.k == E_UN && p.s == W_MUL ? rows_of(r, p.a) : p.k == E_ID ? r->w.row : 0;
+        if (k > 0) map_set(out, W_ROW, k); else if (!r->bad) no(r, "how long this row is is not known here");
+    }
     for (int i = 0; i < m.n; i += 2) { int name = r->kids.v[m.at + i], e = pairs_of(r, E_MEM, name, own, 0); map_set(out, name, e); }
 }
 static int about(struct reader *r, int c, int e)      /* the note c of the member e, about this very struct, or about the one that the union is in */
@@ -875,6 +962,9 @@ static int fits(struct reader *r, int t, struct node v, int at)      /* the chec
         q = opt ? FILL("!$ || $ >= (size_t)($)", q, h, n) : FILL("$ >= (size_t)($)", h, n);
         q = need(r, q, "fit", 0, l.p); q = FILL("$;", q);
         ints_add(&r->tmp, q);
+        int row = with_type(r, l.t, W_K_ROWS);
+        if (row > 0) { row = about(r, row, l.p); row = row_fit(r, row, l.e, 0); }
+        if (row > 0) { row = FILL("$;", row); ints_add(&r->tmp, row); }
     }
     for (size_t i = 0; i < tags.n && !r->bad; i++) {
         int p = tags.v[i], c = when_of(r, p);
@@ -1111,6 +1201,9 @@ static int arg_code(struct reader *r, int e, int f, int i, const struct map *m, 
     int have = length_as(r, t, a, 0), g = opt ? code(r, a) : 0, n = code(r, c);
     n = opt ? FILL("!($) || $ >= (size_t)($)", g, have, n) : FILL("$ >= (size_t)($)", have, n);
     n = need(r, n, "arg", name, e); ints_add(pre, n);
+    int row = with_type(r, t, W_K_ROWS);
+    if (row > 0) { row = subst(r, row, m); row = row_fit(r, row, a, !fixed && !own); }
+    if (row > 0) ints_add(pre, row);
     return out;
 }
 static int call_code(struct reader *r, int e)
@@ -1250,6 +1343,7 @@ static int address(struct reader *r, int x, int with)
     while (b.k == E_MEM) b = snd(r, b.a);
     if (b.k != E_ID && b.k != E_AT) no(r, "the address of something temporary");
     int again = r->w.regrows && same_expr(r, x, r->w.regrows, 0, 0);
+    if (!again && is_row(r, x)) wrong(r, "the address of the length of rows, ", n.s, "", 0, "");
     if (is_count(r, x) && !with && !again) wrong(r, "the address of a length, ", n.s, "", 0, "");
     int t = typ(r, x);
     if (r->bad) return 0;
@@ -1266,6 +1360,7 @@ static int step_code(struct reader *r, int e)      /* x++ and the like */
 {
     struct node n = nd(r, e); int up = n.s == W_INC, x = strip(r, n.a);
     plainset(r, x);
+    if (is_row(r, x)) wrong(r, "", nd(r, x).s, " is the length of rows: write x = x + 1", 0, "");
     int m = in_flux(r, x) ? 0 : limit(r, x);
     if (m && n.k == E_POST && !pure(r, x)) no(r, "changes a limited number in a place with side effects");
     int p = place_code(r, x), q = n.k == E_POST ? FILL("($$)", p, n.s) : FILL("($$)", n.s, p);
@@ -1355,7 +1450,9 @@ static int regrow(struct reader *r, int x, int b, int op)      /* s->p = ... */
         int opening = r->w.opening, flux = r->w.flux, word = intern(r, "t_"), s = spelled(r, pointer(r, q), word);
         if (opening) r->w.flux = 0;      /* worked out before anything changes */
         r->w.opening = 0;
-        int st = store(r, word, real(r, q), b);
+        int st = store(r, word, real(r, q), b), row = with_type(r, q, W_K_ROWS);
+        if (row > 0) { row = about(r, row, x); row = row_fit(r, row, b, 0); }
+        if (row > 0) st = FILL("$ $;", st, row);
         r->w.flux = flux;
         int p = place_code(r, x);
         return FILL("({ $ = 0; size_t t___n = 0; $ $ $ = t___n; $ = t_; })", s, st, opening ? opening : W_NONE, map_get(&r->w.have, n.s), p);
@@ -1374,7 +1471,9 @@ static int regrow(struct reader *r, int x, int b, int op)      /* s->p = ... */
     }
     if (plain_set && count < 0 && !noted(r, q, W_FROM) && !noted(r, q, W_STAYS) && !is_count(r, x)) {
         if (!pure(r, x)) no(r, "changes a pointer in a place with side effects");
-        int temp_word = intern(r, "t_"), s = spelled(r, pointer(r, q), temp_word), st = store(r, temp_word, real(r, q), b), z = need(r, intern(r, opt ? "!t_ || t___n >= 1" : "t___n >= 1"), "fit", 0, x), p = place_code(r, x);
+        int temp_word = intern(r, "t_"), s = spelled(r, pointer(r, q), temp_word), st = store(r, temp_word, real(r, q), b), z = need(r, intern(r, opt ? "!t_ || t___n >= 1" : "t___n >= 1"), "fit", 0, x), p = place_code(r, x), row = with_type(r, q, W_K_ROWS);
+        if (row > 0) { row = about(r, row, x); row = row_fit(r, row, b, 0); }
+        if (row > 0) z = FILL("$; $", z, row);
         return FILL("({ $ = 0; size_t t___n = 0; $ $; $ = t_; })", s, st, z, p);
     }
     static const char old[] = "a pointer in memory can only change together with its length, in statements right after each other or in one assignment of the struct";
@@ -1427,7 +1526,10 @@ static int set_code(struct reader *r, int e)
     if (y.k == Y_FUNC) { if (n.s != W_SET) no(r, "arithmetic on a function"); int p = place_code(r, n.a), v = code(r, b); return FILL("($ = $)", p, v); }
     if (y.k == Y_STRUCT && holds(r, t, H_RAW) && !shrinks(r, t)) {
         if (n.s != W_SET) no(r, "arithmetic on a struct");
+        int row = r->w.row;
+        if (long_rows(r, t)) { int k = z.k == E_AT || z.k == E_UN && z.s == W_MUL ? rows_of(r, z.a) : 0; r->w.row = k > 0 ? k : 0; }
         int s = spelled_as(r, simple_type(r, real(r, t), 0), "w_"), v = code(r, b), p = place_code(r, n.a);
+        r->w.row = row;
         return FILL("({ $ = $; $ = w_; })", s, v, p);
     }
     if (y.k == Y_PTR) {
@@ -1436,7 +1538,10 @@ static int set_code(struct reader *r, int e)
         if (z.k == E_AT || z.k == E_UN) no(r, "a pointer in a list needs a note that says what it is, after its own star: const char *OWNED TEXT *v");
         else if (z.k != E_ID) no(r, "a pointer in memory can only change together with its length, in statements right after each other or in one assignment of the struct");
         if (n.s != W_SET) no(r, "steps a pointer");
-        int s = store(r, z.s, real(r, t), b);
+        int s = store(r, z.s, real(r, t), b), row = rows_of(r, x);
+        if (row <= 0 && !r->bad && long_rows(r, y.to)) no(r, "how long the rows are is not known here");
+        row = row_fit(r, row, b, 0);
+        if (row > 0) s = FILL("$ $;", s, row);
         return FILL("({ $ $; })", s, z.s);
     }
     if (y.k == Y_ARR) no(r, "assigns an array");
@@ -1454,6 +1559,16 @@ static int set_code(struct reader *r, int e)
     if (w.k == E_AT) { apart(r, w.a, b); apart(r, w.b, b); }
     if (m && n.s != W_SET) { if (!pure(r, x)) no(r, "changes a limited number in a place with side effects"); int op = chopped(r, n.s); b = pairs_of(r, E_BIN, op, x, b); }
     if (r->bad) return 0;
+    if (is_row(r, x)) {      /* before anything changes */
+        int flux = r->w.flux;
+        if (n.s != W_SET && !m) { if (!pure(r, x)) no(r, "changes the length of rows in a place with side effects"); int op = chopped(r, n.s); b = pairs_of(r, E_BIN, op, x, b); }
+        if (opening) { r->w.flux = 0; r->w.opening = 0; }
+        int row = row_change(r, x), s = spelled_as(r, simple_type(r, real(r, t), 0), "w_"), v = code(r, b);
+        r->w.flux = flux;
+        int p = place_code(r, n.a), most = W_NONE;
+        if (m) { most = FILL("w_ <= $", m); most = need(r, most, "setmax", 0, e); most = FILL("$;", most); }
+        return FILL("({ $ = $; $ $ $ $ = w_; })", s, v, row, most, opening ? opening : W_NONE, p);
+    }
     if (opening) {      /* what it becomes is worked out before anything changes */
         int flux = r->w.flux;
         r->w.flux = 0; r->w.opening = 0;
@@ -1522,6 +1637,10 @@ static int return_pointer(struct reader *r, int e, int t, int f)      /* t: what
     if (!noted(r, f, W_OWNED) && !noted(r, f, W_FROM)) no(r, "returns a pointer without OWNED");
     if (nothing && !opt) no(r, "returns null without OPT");
     kept(r, f);
+    int row = with_type(r, f, W_K_ROWS);
+    if (row > 0 && !noted(r, f, W_OWNED)) no(r, "returns rows of a list that it does not own");
+    if (row <= 0 && !r->bad && long_rows(r, to_of(r, t))) no(r, "returns rows without saying how long they are");
+    row = row_fit(r, row, e, 0);
     if (r->bad) return 0;
     if (gives > 0 || (!pure(r, e) || text) && !nothing) {
         int pre = 0, h = temp_of(r, t, e, &pre), q = 0;
@@ -1535,6 +1654,7 @@ static int return_pointer(struct reader *r, int e, int t, int f)      /* t: what
             if (count > 0) { n = code(r, count); n = FILL("(size_t)($)", n); }
             q = opt ? FILL("!$ || $__n >= $", h, h, n) : FILL("$__n >= $", h, n);
             q = need(r, q, "retlen", 0, strip(r, e));
+            if (row > 0) q = FILL("$; $", q, row);
         }
         if (gives > 0 && !r->bad) {
             int it = intern(r, "it"), id = leaf(r, E_ID, h); struct map m = {0};
@@ -1551,6 +1671,7 @@ static int return_pointer(struct reader *r, int e, int t, int f)      /* t: what
     if (count > 0) { n = code(r, count); n = FILL("(size_t)($)", n); }
     int q = opt ? FILL("!$ || $ >= $", g, l, n) : FILL("$ >= $", l, n);
     q = need(r, q, "retlen", 0, e); g = code(r, e);
+    if (row > 0) q = FILL("$; $", q, row);
     return FILL("{ $; return $; }", q, g);
 }
 static int return_code(struct reader *r, int e)
@@ -1597,8 +1718,13 @@ static int var_code(struct reader *r, struct node v)
     if (y.k == Y_PTR) {
         int alone = pointer(r, t), s = spelled(r, alone, name), q = FILL("$ = 0; __attribute__((unused)) size_t $__n = 0;", s, name);
         scope_add(r, name, alone);
+        int row = with_type(r, ty(r, t).nnotes ? t : rt, W_K_ROWS);
+        if (row > 0) { if (!noted(r, rt, W_OWNED)) no(r, "rows of another list: a variable for them has to be OWNED. Use the list itself, or give it to a function"); same_row(r, row); map_set(&r->w.rows, name, row); }
+        else map_drop(&r->w.rows, name);
         if (!init) return q;
         int st = store(r, name, alone, init);
+        row = row_fit(r, row, init, 0);
+        if (row > 0) st = FILL("$ $;", st, row);
         q = FILL("$ $", q, st);
         return q;
     }
@@ -1971,7 +2097,7 @@ static void write_begin(struct reader *r, int f)      /* after begin_fn */
 {
     struct writer *w = &r->w; struct ints all = {0}; struct map seen = {0}, before = {0}; struct type y = ty(r, r->fns.v[f].t);
     w->cache.n = 0; w->on = 1; w->bare = 0; w->inside = 0; w->regrows = 0; w->loop = 0; w->fixed = 0; w->asked.n = 0;
-    map_clear(&w->steady);
+    map_clear(&w->steady); map_clear(&w->rows);
     walk(r, r->fns.v[f].body, &all);
     for (size_t i = 0; i < all.n; i++) { struct node x = nd(r, all.v[i]); if (x.k == S_VAR) map_set(&before, x.s, 1); }
     for (int i = 0; i < y.nparams; i += 2) {
@@ -2018,6 +2144,8 @@ static int function_code(struct reader *r, int f)
         if (tool_name(r, n)) { at_fn(r, x); put(&r->msg, word(&r->names, n)); put(&r->msg, ": a name that the tool uses itself"); stop(r); }
         scope_add(r, n, r->kids.v[y.params + i + 1]);
     }
+    same_row(r, with_type(r, r->fns.v[f].t, W_K_ROWS));
+    for (int i = 0; i < y.nparams; i += 2) if (real_kind(r, r->kids.v[y.params + i + 1]) == Y_PTR) same_row(r, with_type(r, r->kids.v[y.params + i + 1], W_K_ROWS));
     int size = intern(r, "__attribute__((unused)) size_t ");
     for (int i = 0; i < y.nparams && !r->bad; i += 2) {
         int n = r->kids.v[y.params + i], t = r->kids.v[y.params + i + 1], c = with_type(r, t, W_COUNT), opt = noted(r, t, W_OPT);
@@ -2074,7 +2202,7 @@ static int function_code(struct reader *r, int f)
 }
 static void writer_free(struct writer w)
 {
-    map_free(w.steady); map_free(w.tables); map_free(w.temps); map_free(w.moved); map_free(w.regrown); map_free(w.have);
+    map_free(w.steady); map_free(w.tables); map_free(w.temps); map_free(w.moved); map_free(w.regrown); map_free(w.have); map_free(w.rows);
     free(w.log.v); free(w.cache.v); free(w.starts.v); free(w.asked.v);
     map_free(w.race); map_free(w.workers); map_free(w.helps); free(w.calls.v); free(w.parallels.v);
 }

@@ -139,6 +139,7 @@ static void put_head(struct text *t)
     "#define STR_(p, n, k) ({ const char *s_ = (const char *)(p); if (__builtin_expect(!s_ || !ZERO_(s_, (n)), 0)) FAIL_(k); s_; })\n"
     "#define TXT_(p, k) ({ const char *s_ = (const char *)(p); if (__builtin_expect(!s_, 0)) FAIL_(k); s_; })\n"
     "#define REALLOC_(p, o, n) ({ __SIZE_TYPE__ o_ = (o), n_ = (n); char *r_ = realloc((p), n_); if (r_ && n_ > o_) __builtin_memset(r_ + o_, 0, n_ - o_); (void *)r_; })\n"
+    "#define BARE_(p, n) ({ void *const *z_ = (void *const *)(const void *)(p); __SIZE_TYPE__ m_ = (n); while (m_ && !z_[m_ - 1]) m_--; !m_; })\n"      /* all of them are NULL */
     "#define NEED_(c, k) ({ if (__builtin_expect(!(c), 0)) FAIL_(k); (void)0; })\n");
 }
 static void join_up(struct reader *r, const struct places *l, const struct text *run, struct text *out)

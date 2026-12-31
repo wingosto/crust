@@ -197,7 +197,7 @@ static int why_text(struct reader *r, int key, struct text *t)
     static const struct reason all[] = {
         {"par", "two jobs lead to the same memory, and one of them can write it"}, {"call", "a call through a null function pointer"}, {"over", "text written over itself"}, {"fits", "the text does not fit"}, {"at", "index out of bounds, or a null pointer"}, {"amp", "pointer past the end"}, {"add", "pointer past the end"},
         {"whole", "null pointer"}, {"when", "WHEN does not hold"}, {"div", "division by zero, or a shift too far"}, {"post", "more than ATMOST"}, {"setmax", "more than ATMOST"}, {"fitmax", "more than ATMOST"}, {"fit", "fewer elements than COUNT says, or a null pointer"},
-        {"arg", "fewer elements than the function needs, or a null pointer"}, {"with", "WITH does not hold"}, {"value", "a number that this function does not allow"}, {"below", "BELOW does not hold"}, {"gives", "GIVES does not hold"}, {"retlen", "returns fewer elements than COUNT says, or null"}, {"str", "text without a zero at its end"}};
+        {"arg", "fewer elements than the function needs, or a null pointer"}, {"with", "WITH does not hold"}, {"rows", "rows that are not as long as COUNT says"}, {"rowlen", "longer rows than there are: change their length while all rows are NULL"}, {"value", "a number that this function does not allow"}, {"below", "BELOW does not hold"}, {"gives", "GIVES does not hold"}, {"retlen", "returns fewer elements than COUNT says, or null"}, {"str", "text without a zero at its end"}};
     for (size_t i = 0; i < COUNT_OF(all); i++) if (!strcmp(all[i].key, say(r, key))) { put(t, all[i].why); return 1; }
     put(t, "the end of a function that never returns");
     return 0;

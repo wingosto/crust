@@ -106,8 +106,8 @@ free(TAKE(l->v[i]));                     /* takes it out, and leaves NULL */
 const char *last OWNED = TAKE(l->v[n]);
 ```
 
-- Every entry follows the rules of a pointer in a struct. It can be `OWNED`, `OPT`, `TEXT` and `COUNT(8)`: a `COUNT` has to be a fixed number here. For rows of
-  different lengths, make a list of structs with a pointer and a length.
+- Every entry follows the rules of a pointer in a struct. It can be `OWNED`, `OPT`, `TEXT` and `COUNT`: see [Rows](#rows). In an array of pointers the `COUNT` has
+  to be a fixed number.
 - It works for arrays too, `struct node *OWNED OPT child[4];`, and for a pointer that a function fills in: `void make(const char *OWNED OPT TEXT *out)`, called with `&l->v[i]`.
 - The address of a local pointer goes to such a function too: `const char *s = NULL; make(&s);`. The local then follows what the note of the function says, so
   here `s` owns its text. This does not work for a parameter: copy it to a local first.
@@ -115,6 +115,28 @@ const char *last OWNED = TAKE(l->v[n]);
 - Freeing the list does not free what is in it, as in C: free the entries first. Forgetting that is a leak, not an error.
 - A function that only reads the list takes `const char *OWNED OPT TEXT const *v COUNT(n)`. The comparison function of `qsort` casts to the same.
 - A list whose entries have no notes can only be read.
+
+### Rows
+
+The `COUNT` of an entry says how long every row is. It can be a number in the same struct, or a parameter:
+
+```c
+struct graph { int nV; int *OWNED OPT COUNT(nV) *edges OWNED OPT COUNT(nV); };
+int *OWNED OPT COUNT(w) *table(int h, int w) OWNED OPT COUNT(h);
+int sum(int *OWNED OPT COUNT(w) const *a COUNT(h), int h, int w);
+
+g->nV = n;
+g->edges = calloc(n, sizeof *g->edges);                  /* all rows are NULL */
+g->edges[i] = calloc(g->nV, sizeof(int));                /* a row: at least nV long, or NULL */
+g->edges[v][w] = 1;
+```
+
+- All rows are at least that long, or `NULL`. This is checked when a row is put in the list, and when the list goes somewhere that says another length.
+- The length of the rows can always become less. It can only become more while all rows are `NULL`, which is checked when it runs by looking at every row. So set it
+  before the rows are made. Its address cannot be taken, and it is changed with `x = x + 1`, not `x++`.
+- In a struct, the list has to be `OWNED`, and the length a plain number of that same struct.
+- In a function, the length can only name what does not change there: a parameter or a local that is never assigned again, an `enum`. A local list has to be `OWNED`.
+- For rows of different lengths, make a list of structs with a pointer and a length. `int ***` is not possible.
 
 ## Threads
 

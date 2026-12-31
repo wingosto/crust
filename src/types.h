@@ -238,7 +238,7 @@ static int only_numbers(struct reader *r, int c, struct members m)      /* a not
         struct node n = nd(r, all.v[i]);
         if (n.k == E_MEM || n.k == E_AT || n.k == E_CALL || n.k == E_UN && (n.s == W_MUL || n.s == W_AND)) ok = 0;
         for (int j = 0; n.k == E_ID && j < m.n; j += 2) if (r->kids.v[m.at + j] == n.s && real_kind(r, r->kids.v[m.at + j + 1]) != Y_INT) ok = 0;
-        if (n.k == E_ID && !member(r, m, n.s) && !map_has(&r->enums, n.s)) { int g = map_get(&r->globals, n.s); ok &= g >= 0 && ty(r, real(r, g)).fixed; }      /* a global that changes would say something new of every struct */
+        if (n.k == E_ID && n.s != W_ROW && !member(r, m, n.s) && !map_has(&r->enums, n.s)) { int g = map_get(&r->globals, n.s); ok &= g >= 0 && ty(r, real(r, g)).fixed; }      /* a global that changes would say something new of every struct */
     }
     free(all.v);
     return ok;
@@ -253,6 +253,17 @@ static int sound(struct reader *r, struct members in, struct members m)      /* 
     }
     return ok;
 }
+static int plain_rows(struct reader *r, struct members m)      /* the rows of a list in a struct are as long as one number in it, and the list is OWNED: nobody else has it */
+{
+    for (int i = 1; i < m.n; i += 2) {
+        int t = r->kids.v[m.at + i], c = with_type(r, t, W_K_ROWS); struct type u = ty(r, real(r, t)); struct node n = c > 0 ? snd(r, c) : (struct node){0};
+        if (u.k == Y_UNION) { struct members z = inside_of(r, u.text); for (int j = 1; j < z.n; j += 2) if (noted(r, r->kids.v[z.at + j], W_K_ROWS)) return 0; }
+        if (c <= 0) continue;
+        int q = n.k == E_ID ? member(r, m, n.s) : 0;
+        if (!q || real_kind(r, q) != Y_INT || noted_any(r, q, W_ATOM) || noted_any(r, q, W_GUARDED) || !noted(r, t, W_OWNED)) return 0;
+    }
+    return 1;
+}
 static struct members members(struct reader *r, int t)
 {
     struct members none = {0};
@@ -261,6 +272,7 @@ static struct members members(struct reader *r, int t)
     if (y.k == Y_STRUCT && shape_of(r, y.text) >= 0 && !map_has(&r->sound, y.text)) {
         struct members m = inside_of(r, y.text);
         if (!sound(r, m, m)) { here(r); put(&r->msg, "a note in a struct may only name plain numbers of that same struct: "); put(&r->msg, word(&r->names, y.text)); stop(r); return none; }
+        if (!plain_rows(r, m)) { no(r, "rows in a struct: the list has to be OWNED, not in a union, and the COUNT of its entries a plain number of that same struct"); return none; }
         map_set(&r->sound, y.text, 1);
     }
     if (y.k == Y_UNION && all_when(r, y.text) || y.k == Y_STRUCT && shape_of(r, y.text) >= 0) return inside_of(r, y.text);

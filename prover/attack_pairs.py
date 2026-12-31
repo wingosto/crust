@@ -1,7 +1,7 @@
 """Random programs that change the pointers and the lengths of a struct one after the other, in any order and with
 anything in between. Every allocation ends at a page that may not be touched, and look() touches all that COUNT says.
     python attack_pairs.py [seconds] [seed]"""
-import os, random, re, subprocess, sys, tempfile, time, attack, tool
+import importlib, os, random, re, subprocess, sys, tempfile, time, attack, tool
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 H = Path(__file__).parent; CASES = 10
@@ -45,12 +45,12 @@ def split(src):      # each function alone: one that is refused does not hide th
     a = src.index('static void f0('); b = src.index('int main('); fs = src[a:b].split('static void f')[1:]
     return [src[:a] + 'static void f' + f + 'int main(int argc, char **argv) { (void)argv; int v0 = argc % 3; struct s z = {calloc(2, 4), calloc(8, 2), 1, 2, 3, NULL}; f' + str(i) + '(&z, v0); look(&z); free(z.v); free(z.w); puts("end"); return 0; }\n' for i, f in enumerate(fs)]
 def work(job):
-    seed, sec, guard, exe = job; end = time.time() + sec; n = {'refused': 0, 'ok': 0, 'stopped': 0, 'slow': 0}; bad = []; why = {}
+    seed, sec, guard, exe, name = job; m = importlib.import_module(name); end = time.time() + sec; n = {'refused': 0, 'ok': 0, 'stopped': 0, 'slow': 0}; bad = []; why = {}
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         d = Path(d); c = d / 'a.c'; q = d / 'a.i'; t = d / 'g.c'; x = d / 'g.exe'
         while time.time() < end:
             seed += 1
-            for src in split(program(seed)):
+            for src in m.split(m.program(seed)):
                 c.write_text(src, encoding='utf-8'); subprocess.run(['gcc', '-E', '-DCRUST_NOTES', '-std=gnu17', *attack.INC, str(c), '-o', str(q)], check=True)
                 f, said = tool.checked(q, t, exe)
                 if said.startswith('CRASH'): bad.append((said[:200], src)); continue
@@ -66,14 +66,15 @@ def work(job):
                     elif o.returncode or 'HOLE' in e: bad.append((f'HOLE {o.returncode & 0xffffffff:#x} {e[-90:]}', src)); break
                     else: n['ok'] += 1
     return n, bad, why
-if __name__ == '__main__':
+def main(name):
     tool.ready(); sec = float(sys.argv[1]) if len(sys.argv) > 1 else 45; seed = int(sys.argv[2]) if len(sys.argv) > 2 else 1; N = int(os.environ.get('ATTACKERS', '8'))
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         g = str(Path(d) / 'guard.o'); subprocess.run(['gcc', '-O1', '-c', str(H / 'guard.c'), '-o', g], check=True)
-        with ProcessPoolExecutor(N) as ex: X = list(ex.map(work, [(seed * 100000 + i * 5000, sec, g, tool.EXE) for i in range(N)]))
+        with ProcessPoolExecutor(N) as ex: X = list(ex.map(work, [(seed * 100000 + i * 5000, sec, g, os.environ.get('ATTACKED', tool.EXE), name) for i in range(N)]))
     n = {k: sum(x[0][k] for x in X) for k in X[0][0]}; bad = [b for x in X for b in x[1]]; why = {}
     for x in X:
         for k, v in x[2].items(): why[k] = why.get(k, 0) + v
     for w, s in bad[:4]: print(w, '\n' + s[s.index('struct s {'):])
     if '-v' in sys.argv: print(*sorted(((v, k) for k, v in why.items()), reverse=True)[:14], sep='\n')
     print(', '.join(f'{k} {v}' for k, v in n.items()), '- holes:', sum('GCC' != b[0][:3] for b in bad), 'does not compile:', sum('GCC' == b[0][:3] for b in bad)); raise SystemExit(bool(bad))
+if __name__ == '__main__': main('attack_pairs')

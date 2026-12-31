@@ -286,10 +286,11 @@ def run(job):
         if not (Path(d) / 'p.exe').exists(): return how == 'refused' and r.returncode == 1 and any(l.startswith('ERROR') and what in l for l in o.splitlines()), n, o
         q = subprocess.run([str(Path(d) / 'p.exe')], capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL)
         return how == 'stopped' and q.returncode != 0 and q.stderr.startswith('stopped: ') and what in q.stderr or how == 'says' and q.returncode == 0 and q.stdout.strip() == what, n, 'ACCEPTED ' + q.stdout[:80] + q.stderr[:200]
-if __name__ == '__main__':
+def main(tests):
     tool.ready()
-    J = [(n, x) for n, x in W.items() if not sys.argv[1:] or n in sys.argv[1:]]
+    J = [(n, x) for n, x in tests.items() if not sys.argv[1:] or n in sys.argv[1:]]
     with ThreadPoolExecutor(6) as ex: X = list(ex.map(run, J))
     for ok, n, o in X:
         if not ok or sys.argv[1:]: print('ok   ' if ok else 'WRONG', n, '|', o.strip()[:600])
     print(sum(x[0] for x in X), 'of', len(X), f'right, {time.time() - T0:.0f} s'); raise SystemExit(any(not x[0] for x in X))
+if __name__ == '__main__': main(W)
