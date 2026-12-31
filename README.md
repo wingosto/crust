@@ -73,6 +73,10 @@ python programs/bench.py                speed against plain C, and Rust if it is
 
 GitHub runs them on Windows, Linux (x86-64 and ARM) and macOS (ARM) after every push. Not there: `attack_loops.py` and `weaken_threads.py`, and on macOS the attacks.
 
+## Speed
+
+In eleven small programs `crust` is on average about 4% slower than plain C, and safe Rust about 5%: see [BENCH.md](BENCH.md).
+
 ## How it is made
 
 `crust` is written in crust: safe C with its own notes, in `src/`. One function is `UNSAFE`: the call of `system()` that starts GCC.
