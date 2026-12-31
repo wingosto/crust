@@ -24,6 +24,17 @@ def altered(folder, *changes):
     gcc(d / ('crust' + E), d); return str(d / ('crust' + E))
 def lists(name): return re.findall(r'"(-[^"]+)"', re.search(rf'char \*const {name}\[\] = \{{(.*?)\n?\}};', (ROOT / 'src' / 'crust.c').read_text(encoding='utf-8').replace('\r\n', '\n').replace('#ifndef _WIN32\n    "-fstack-clash-protection",\n#endif', '' if os.name == 'nt' else '"-fstack-clash-protection",'), re.S)[1])
 SAFE = lists('SAFE'); STRICT = [x for x in lists('STRICT') if x.startswith('-Werror') and x != '-Werror=format']
+def limited(cmd, seconds=180):
+    """Runs crust. If it never ends: what was still running is in the answer, as an error."""
+    with tempfile.TemporaryFile() as o, tempfile.TemporaryFile() as e:
+        p = subprocess.Popen(cmd, stdout=o, stderr=e); late = ''
+        try: p.wait(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            if os.name != 'nt':
+                late = 'Error: crust never ends\n' + subprocess.run('ps -eo pid,ppid,stat,etimes,wchan:24,args | cut -c1-150 | grep -v "ps -eo" | tail -25; cat /proc/%d/task/*/syscall' % p.pid, shell=True, capture_output=True, text=True).stdout
+            else: late = 'Error: crust never ends'
+            p.kill(); p.wait()
+        o.seek(0); e.seek(0); return subprocess.CompletedProcess(cmd, p.returncode, o.read().decode('utf-8', 'replace').replace('\r\n', '\n'), e.read().decode('utf-8', 'replace').replace('\r\n', '\n') + late)
 def checked(path, out, exe=None, flags=()):
     """The C with checks of a file that is C or preprocessed already: (text or None, what crust said). A crash is said as such."""
     r = subprocess.run([exe or EXE, str(path), '--emit', '-o', str(out), *flags], capture_output=True); said = (r.stdout + r.stderr).decode('utf-8', 'replace').replace('\r\n', '\n')

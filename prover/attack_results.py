@@ -46,7 +46,7 @@ def program(seed):
 def run(seed):
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         c = Path(d) / 'a.c'; x = Path(d) / 'a.exe'; c.write_text(program(seed), encoding='utf-8')
-        b = subprocess.run([tool.EXE, str(c), '-o', str(x), '-O2', '-w'], capture_output=True, text=True, errors='replace')
+        b = tool.limited([tool.EXE, str(c), '-o', str(x), '-O2', '-w'])
         if not x.exists(): return ('refused' if 'NOT SAFE' in b.stdout and not b.stderr else 'broken'), seed, (b.stdout + b.stderr)[-1500:]
         out = 'ok'
         for i in range(2):

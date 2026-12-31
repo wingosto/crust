@@ -53,6 +53,9 @@ jobs:
       - name: The command
         if: ${{ !cancelled() }}
         run: python ci.py tests4.py
+      - name: The command, over and over
+        if: ${{ !cancelled() }}
+        run: python ci.py again.py 45
       - name: Programs that are wrong
         if: ${{ !cancelled() }}
         run: python ci.py broken.py 60 ${{ github.run_number }}
