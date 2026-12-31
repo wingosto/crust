@@ -649,6 +649,7 @@ static void system_(struct reader *r)      /* skips one thing of a system header
             map_set(&r->typedefs, last, with_note(r, plain(r, Y_INT, text), W_ATOM, 0));
         } else if (base) map_set(&r->typedefs, last, plain(r, Y_INT, name_of(&r->names, &t)));
         else if (w.n == 2 && map_has(&r->typedefs, w.v[0])) map_set(&r->typedefs, last, map_get(&r->typedefs, w.v[0]));
+        else if (id && !map_has(&r->typedefs, id) && map_has(&r->structs, id)) map_set(&r->typedefs, id, plain(r, Y_STRUCT, id));      /* div_t */
         else if (id && !(flags_of(id) & BASE) && !map_has(&r->typedefs, id)) { t.n = 0; put(&t, "system type "); put(&t, word(&r->names, id)); map_set(&r->typedefs, id, plain(r, Y_UNION, name_of(&r->names, &t))); }
         free(w.v); free(t.v);
     }

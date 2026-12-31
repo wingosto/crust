@@ -14,7 +14,7 @@ struct node { int k, s, t, a, b, c, d, at, n, file, line; };      /* s: a word. 
 enum kind_of_type { Y_NONE, Y_INT, Y_VOID, Y_PTR, Y_ARR, Y_STRUCT, Y_UNION, Y_FN, Y_NAMED, Y_FUNC };
 struct type { int k, to, text, fixed, size, params, nparams, notes, nnotes, twin; };      /* fixed: const. twin: the same, but const */
 
-struct fn { int stops, name, t, tok, file, body, start, brace, end; };
+struct fn { int stops, name, t, tok, file, body, start, brace, end, cast; };      /* cast: its parameters are void * in C, and t says what they are */
 
 LIST(toks, struct tok)
 LIST(nodes, struct node)
@@ -53,6 +53,7 @@ struct writer {
     struct checks log; struct onces cache;
     struct map steady, tables, temps, moved, regrown;      /* temps: the call that a temporary comes from */
     struct ints starts, asked;  /* asked: the questions before a loop without checks */
+    struct map helps;           /* the functions of special.h that this function needs */
     struct map race, workers; struct ints calls, parallels; int sent;      /* race: what a function does that no thread may do. workers: what parallel() runs, and where. calls: who, whom, who, whom... parallels: the functions that parallel() needs, before the one it is in; the first `sent` are written */
     int on, stable, bare, inside, regrows, loop, h, file, line, fixed;      /* loop: its variable, while the copy without checks is written */
 };

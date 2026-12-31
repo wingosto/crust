@@ -1,1 +1,3 @@
 t.c:2: L_: a name that the tool uses itself
+t.c:4: a changes, and another part of the same expression uses it: C does not say which comes first  [prec]
+t.c:5: a changes, and another part of the same expression uses it: C does not say which comes first  [prec2]

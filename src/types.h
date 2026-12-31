@@ -472,7 +472,43 @@ static int format_fn(struct reader *r, struct node call, int f)      /* what pri
     free(t.v); free(v.v);
     return fn_of(r, from, r->t_int, 0, 0);
 }
+static void wrong_name(struct reader *r, const char *a TEXT, int name, const char *b TEXT) { if (r->bad) return; here(r); put(&r->msg, a); put(&r->msg, word(&r->names, name)); put(&r->msg, b); stop(r); }
+static int free_of_const(struct reader *r, int t) { struct type y = ty(r, t); if (!y.fixed) return t; y.fixed = 0; y.twin = 0; return type_new(r, y); }
 static int needs_header(const struct reader *r, int t) { while (ty(r, t).k == Y_PTR) t = ty(r, t).to; return ty(r, t).k == Y_NAMED && !map_has(&r->typedefs, ty(r, t).text); }
+static int memchr_fn(struct reader *r, struct node n)      /* what it finds is of the kind that it looks in */
+{
+    if (n.n != 3) { no(r, "wrong number of arguments"); return 0; }
+    int t = typ(r, arg(r, n, 0));
+    if (r->bad) return 0;
+    struct type y = ty(r, real(r, decay(r, t)));
+    if (y.k != Y_PTR || !is_char(r, y.to)) { no(r, "memchr() looks for a byte: it needs an array of char"); return 0; }
+    int count = leaf(r, E_ID, W_V_N), s = with_note(r, ptr_to(r, y.to), W_COUNT, count), to = ptr_to(r, y.to), borrow = leaf(r, E_ID, W_V_S); size_t from = r->tmp.n;
+    param(r, W_V_S, s); param(r, W_V_C, r->t_int); param(r, W_V_N, r->t_size);
+    int f = fn_of(r, from, to, 0, 0);
+    f = with_note(r, f, W_FROM, borrow); f = with_note(r, f, W_OPT, 0);
+    return with_note(r, f, W_COUNT, count);
+}
+static int qsort_fn(struct reader *r, struct node n)      /* for an array of what the comparison function takes */
+{
+    if (n.n != 4) { no(r, "wrong number of arguments"); return 0; }
+    struct node g = snd(r, arg(r, n, 3));
+    if (g.k == E_UN && g.s == W_AND) g = snd(r, g.a);
+    int f = g.k == E_ID && !scope_get(r, g.s) ? map_get(&r->fn, g.s) : -1, t = typ(r, arg(r, n, 0));
+    if (r->bad) return 0;
+    if (f < 0) { no(r, "qsort() needs the name of a comparison function"); return 0; }
+    struct type y = ty(r, r->fns.v[f].t), a = ty(r, real(r, decay(r, t)));
+    int p = y.nparams == 4 && !y.nnotes ? r->kids.v[y.params + 1] : 0, q = p ? r->kids.v[y.params + 3] : 0, to = p && real_kind(r, p) == Y_PTR ? ty(r, real(r, p)).to : 0;
+    if (!r->fns.v[f].body) { wrong_name(r, "qsort() needs to see what ", g.s, "() does: it has to be in the same file"); return 0; }
+    if (!to || real_kind(r, to) == Y_VOID || ty(r, p).nnotes || ty(r, q).nnotes || !same_type(r, p, q) || !ty(r, real(r, to)).fixed || real_kind(r, y.to) != Y_INT) {
+        wrong_name(r, "qsort() needs a function  int ", g.s, "(const void *a, const void *b)  that casts a and b to pointers to the elements"); return 0;
+    }
+    if (a.k != Y_PTR) { no(r, "qsort() needs an array"); return 0; }
+    if (!same(r, a.to, to)) { wrong_name(r, "", g.s, "() compares something else than what is in the array"); return 0; }
+    int count = leaf(r, E_ID, W_V_N), size = make(r, (struct node){.k = E_SIZET, .t = to}), v = with_note(r, ptr_to(r, free_of_const(r, to)), W_COUNT, count);
+    int z = with_note(r, r->t_size, W_K_WITH, pairs_of(r, E_BIN, W_EQ, leaf(r, E_ID, W_V_X), size)), h = type_new(r, (struct type){.k = Y_FUNC, .to = r->fns.v[f].t}); size_t from = r->tmp.n;
+    param(r, W_V_A, v); param(r, W_V_N, r->t_size); param(r, W_V_X, z); param(r, W_V_F, h);
+    return fn_of(r, from, r->t_void, 0, 0);
+}
 static int callee(struct reader *r, int e)
 {
     struct node n = nd(r, e); int f = direct(r, e);
@@ -494,6 +530,8 @@ static int callee(struct reader *r, int e)
         return fn_of(r, from, type_new(r, to), at, nn);
     }
     int own = map_get(&r->fn, f);
+    if (f == W_F_MEMCHR && !body_of(r, f)) return memchr_fn(r, n);
+    if (f == W_F_QSORT && !body_of(r, f)) return qsort_fn(r, n);
     if (!(own >= 0 && (r->fns.v[own].body || noted(r, r->fns.v[own].t, W_K_UNSAFE)))) {
         if (flags_of(f) & FORMATF) return format_fn(r, n, f);
         int t = map_get(&r->lib, f);
@@ -670,7 +708,6 @@ static void begin(struct reader *r)
     free(x.v);
     if (r->bad || r->skipped.n) { fputs("crust: its own library is not understood\n", stderr); abort(); }
     for (size_t i = 0; i < r->fns.n; i++) { struct fn f = r->fns.v[i]; map_set(&r->lib, f.name, f.t); }
-    map_drop(&r->lib, name_text(&r->names, "memchr_"));
     r->text.n = 0; r->t.n = 0; r->i = 0; r->fns.n = 0; r->anon = 0; r->threaded = 0; r->odd.n = 0;
     map_clear(&r->typedefs); map_clear(&r->fn);
     known(r);

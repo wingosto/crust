@@ -7,7 +7,7 @@ H=Path(__file__).parent; INC=tool.INC; W=[f'-Wl,--wrap={x}' for x in ('malloc','
 def programs():
     import tests as A; end='void end_of_help_(void);\n'; h=A.HEAD+end; g=[(n,h+s) for n,(s,_) in A.G.items() for _ in 'ab']+[(n,h+s) for n,s in {**A.R,**A.S}.items()]
     import tests2 as B; h=A.HEAD+end
-    big=[(n,(H/'programs'/f'{n}.c').read_text(encoding='utf-8').replace(a,b)) for n,a,b in (('count','400000','300'),('calc','6000000','50'))]*25; return g+big+[(n,h+s) for n,(s,_) in B.G.items() for _ in 'abc']+[(n,h+s) for n,s in {**B.R,**B.S}.items()]
+    big=[(n,(H/'programs'/f'{n}.c').read_text(encoding='utf-8').replace(a,b)) for n,a,b in (('count','400000','300'),('calc','6000000','50'))]*25; import tests5 as C; big+=[(n,s) for n,s in {**C.G,'library':(H/'samples'/'library.c').read_text(encoding='utf-8')}.items() if 'parallel.h' not in s and n!='q_big' for _ in range(12 if n=='library' else 5)]; return g+big+[(n,h+s) for n,(s,_) in B.G.items() for _ in 'abc']+[(n,h+s) for n,s in {**B.R,**B.S}.items()]
 END='void end_of_help_'
 CUT='\n# 1 "t.c"\n'
 def prepare(src):

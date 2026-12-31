@@ -159,6 +159,7 @@ static int convert(struct reader *r, const struct text *run, struct text *out, s
     if (r->bad) { int why = r->why; ints_add(errors, why); return REFUSED; }
     endless(r);
     if (r->bad) { int why = r->why; ints_add(errors, why); return REFUSED; }
+    comparisons(r);
     struct map near = {0}, done = {0}; struct ints todo = {0}, new = {0}; struct places l = {0}; int again = 0;
     touching(r);
     for (size_t i = 0; i < r->mine.p.n; i++) { int f = short_of(r, r->mine.p.v[i].k); map_set(&near, f, (int)i); }      /* 0: the file itself, the others are headers */

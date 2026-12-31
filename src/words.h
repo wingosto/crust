@@ -48,7 +48,7 @@
     X(AT_ADD, "__atomic_fetch_add", THREAD | ATOMF) X(AT_SUB, "__atomic_fetch_sub", THREAD | ATOMF) X(AT_AND, "__atomic_fetch_and", THREAD | ATOMF) X(AT_OR, "__atomic_fetch_or", THREAD | ATOMF) X(AT_XOR, "__atomic_fetch_xor", THREAD | ATOMF) \
     X(AT_SWAP, "__atomic_exchange_n", THREAD | ATOMF) X(AT_CAS, "__atomic_compare_exchange_n", THREAD | ATOMF) \
     X(F_FREE, "free", KNOWNF) X(F_MALLOC, "malloc", KNOWNF) X(F_CALLOC, "calloc", KNOWNF) X(F_REALLOC, "realloc", KNOWNF) X(F_MEMCPY, "memcpy", KNOWNF) X(F_MEMMOVE, "memmove", KNOWNF) X(F_MEMCMP, "memcmp", KNOWNF) X(F_MEMSET, "memset", KNOWNF) \
-    X(F_STRLEN, "strlen", KNOWNF) X(F_STRCMP, "strcmp", KNOWNF) X(F_PUTS, "puts", KNOWNF) X(F_PUTCHAR, "putchar", KNOWNF) X(F_GETCHAR, "getchar", KNOWNF) X(F_ABORT, "abort", KNOWNF) X(F_EXIT, "exit", KNOWNF) X(F_CTZ, "__builtin_ctz", KNOWNF) \
+    X(F_QSORT, "qsort", 0) X(F_MEMCHR, "memchr", 0) X(F_STRLEN, "strlen", KNOWNF) X(F_STRCMP, "strcmp", KNOWNF) X(F_PUTS, "puts", KNOWNF) X(F_PUTCHAR, "putchar", KNOWNF) X(F_GETCHAR, "getchar", KNOWNF) X(F_ABORT, "abort", KNOWNF) X(F_EXIT, "exit", KNOWNF) X(F_CTZ, "__builtin_ctz", KNOWNF) \
     X(F_FPRINTF, "fprintf", FORMATF) X(F_SNPRINTF, "snprintf", FORMATF) X(F_SPRINTF, "sprintf", FORMATF) X(F_FSCANF, "fscanf", FORMATF) X(F_SSCANF, "sscanf", FORMATF) \
     X(MAIN, "main", 0) X(ZEROED, "zero", 0) X(K_UNSAFE, "unsafe", 0) X(K_ATMOST, "atmost", 0) X(K_INTO, "into", 0) X(K_FIXED, "fixed", 0) X(K_ENDS, "ends", 0) X(K_WITH, "with", 0) X(K_BELOW, "below", 0) X(K_GIVES, "gives", 0) \
     X(SIZE_T, "size_t", 0) X(PTRDIFF_T, "ptrdiff_t", 0) X(TIME_T, "time_t", 0) X(CLOCK_T, "clock_t", 0) X(T_FILE, "FILE", 0) X(UCHAR, "unsigned char", 0) X(SCHAR, "signed char", 0) \

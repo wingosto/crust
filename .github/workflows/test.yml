@@ -53,6 +53,9 @@ jobs:
       - name: The command
         if: ${{ !cancelled() }}
         run: python ci.py tests4.py
+      - name: Sorting, strtok, numbers from text, and the order inside an expression
+        if: ${{ !cancelled() }}
+        run: python ci.py tests5.py
       - name: The command, over and over
         if: ${{ !cancelled() }}
         run: python ci.py again.py 45

@@ -170,6 +170,8 @@ static int touches(struct reader *r, int e)      /* the function that is called 
     int n = direct(r, e);
     if (n == W_N_TAKE) return 0;
     int f = n ? map_get(&r->fn, n) : -1;
+    if (n == W_F_QSORT && !body_of(r, n)) { struct node g = snd(r, arg(r, nd(r, e), 3)); if (g.k == E_UN) g = snd(r, g.a); return map_has(&r->o.touch, g.s); }      /* what the comparison reaches */
+    if (n == W_F_MEMCHR && !body_of(r, n)) return 0;
     if (n && (map_has(&r->lib, n) || map_has(&r->known, n) || flags_of(n) & FORMATF) && !(f >= 0 && r->fns.v[f].body && !r->t.v[r->fns.v[f].brace].sys)) return 0;
     if (f < 0) { int me = r->fns.v[r->o.fn].name; map_set(&r->o.loose, me, 1); return alive(&r->o.touch) > 0; }      /* through a pointer: any of them */
     return map_has(&r->o.touch, n);
@@ -620,8 +622,41 @@ static void args_add(struct args *a, int e, int t) { ints_add(&a->e, e); ints_ad
 static void args_free(struct args a) { free(a.e.v); free(a.t.v); free(a.v.v); }
 static void use(struct reader *r, int e, struct state *st);
 static int value(struct reader *r, int e, struct state *st);
+/* v[i] + i++: C does not say which comes first, and a check could be done with another value than the use. bulk: a struct with pointers is put somewhere */
+static void assigned(struct reader *r, int e, struct ints *out, int *bulk)
+{
+    struct node n = nd(r, e);
+    if (n.k == E_SET || n.k == E_POST || is_step(n)) {
+        struct node x = snd(r, n.a);
+        if (x.k == E_ID) ints_add(out, x.s);
+        else if (n.k == E_SET) { int t = typ(r, n.a); if (!r->bad && holds(r, t, H_PTR)) *bulk = 1; }
+    }
+    for (int i = 0, k; (k = kid(r, e, i)) >= 0; i++) assigned(r, k, out, bulk);
+}
+static int uses(struct reader *r, int e, const struct ints *which, int bulk)      /* the first of them in e; -1: a pointer in memory */
+{
+    struct node n = nd(r, e);
+    if (n.k == E_ID) for (size_t i = 0; i < which->n; i++) if (which->v[i] == n.s) return n.s;
+    if (bulk && n.k == E_MEM) { int t = typ(r, e); if (r->bad || holds(r, t, H_PTR)) return -1; }
+    for (int i = 0, k; (k = kid(r, e, i)) >= 0; i++) { int x = uses(r, k, which, bulk); if (x) return x; }
+    return 0;
+}
+static void tangled(struct reader *r, const struct args *a)      /* the parts of one expression, in no order */
+{
+    for (size_t i = 0; i < a->e.n && !r->bad; i++) {
+        struct ints set = {0}; int bulk = 0;
+        assigned(r, a->e.v[i], &set, &bulk);
+        for (size_t j = 0; j < a->e.n && (set.n || bulk) && !r->bad; j++) {
+            int x = j == i ? 0 : uses(r, a->e.v[j], &set, bulk);
+            if (x > 0) oops3(r, "", x, " changes, and another part of the same expression uses it: C does not say which comes first", 0, "");
+            else if (x) oops3(r, "a struct with pointers changes, and another part of the same expression uses one: C does not say which comes first", 0, "", 0, "");
+        }
+        free(set.v);
+    }
+}
 static void each(struct reader *r, struct args *a, struct state *st, int ordered, struct parts *log)
 {
+    if (!ordered && a->e.n > 1) tangled(r, a);
     size_t l0 = log->n; struct ints seen = {0}; struct map was = {0}; int many = a->e.n > 1;
     if (many) was = map_copy(&st->into);
     for (size_t i = 0; i < a->e.n && !r->bad; i++) {

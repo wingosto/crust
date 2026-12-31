@@ -1,7 +1,6 @@
 /* The functions of the C library that the tool knows, with their notes. */
 static const char LIBRARY[] =
     "typedef unsigned long long size_t;\n"
-    "void *memchr_(void);\n"
     "char *strcpy(char *d __count__(strlen(s) + 1), const char *s __text__) __from__(d) __text__;\n"
     "char *strcat(char *d __text__ __count__(strlen(d) + strlen(s) + 1), const char *s __text__) __from__(d) __text__;\n"
     "char *strncpy(char *d __count__(n), const char *s __text__, size_t n) __from__(d) __count__(n);\n"
@@ -13,7 +12,11 @@ static const char LIBRARY[] =
     "char *strdup(const char *s __text__) __owned__ __opt__ __text__; char *_strdup(const char *s __text__) __owned__ __opt__ __text__;\n"
     "const char *strerror(int e) __from__(0) __text__; const char *getenv(const char *s __text__) __from__(0) __opt__ __text__;\n"
     "int atoi(const char *s __text__); long atol(const char *s __text__); long long atoll(const char *s __text__); double atof(const char *s __text__);\n"
-    "long strtol(const char *s __text__, void *end __fixed__, int base __with__(base == 0 || base >= 2 && base <= 36)); long long strtoll(const char *s __text__, void *end __fixed__, int base __with__(base == 0 || base >= 2 && base <= 36)); unsigned long strtoul(const char *s __text__, void *end __fixed__, int base __with__(base == 0 || base >= 2 && base <= 36)); unsigned long long strtoull(const char *s __text__, void *end __fixed__, int base __with__(base == 0 || base >= 2 && base <= 36)); double strtod(const char *s __text__, void *end __fixed__);\n"
+    "long strtol(const char *s __text__, void *end __fixed__, int base __with__(base == 0 || base >= 2 && base <= 36)); long long strtoll(const char *s __text__, void *end __fixed__, int base __with__(base == 0 || base >= 2 && base <= 36)); unsigned long strtoul(const char *s __text__, void *end __fixed__, int base __with__(base == 0 || base >= 2 && base <= 36)); unsigned long long strtoull(const char *s __text__, void *end __fixed__, int base __with__(base == 0 || base >= 2 && base <= 36)); double strtod(const char *s __text__, void *end __fixed__); float strtof(const char *s __text__, void *end __fixed__); long double strtold(const char *s __text__, void *end __fixed__);\n"
+    "double crust_strtod_(const char *s __text__, size_t *used); float crust_strtof_(const char *s __text__, size_t *used); long double crust_strtold_(const char *s __text__, size_t *used); long crust_strtol_(const char *s __text__, size_t *used, int base __with__(base == 0 || base >= 2 && base <= 36)); long long crust_strtoll_(const char *s __text__, size_t *used, int base __with__(base == 0 || base >= 2 && base <= 36)); unsigned long crust_strtoul_(const char *s __text__, size_t *used, int base __with__(base == 0 || base >= 2 && base <= 36)); unsigned long long crust_strtoull_(const char *s __text__, size_t *used, int base __with__(base == 0 || base >= 2 && base <= 36));\n"
+    "char *crust_tok1_(size_t *t __count__(2), char *s __text__, const char *d __text__) __from__(s) __opt__ __text__; char *crust_tok2_(size_t *t __count__(2), char *s __count__(t[0]), const char *d __text__) __from__(s) __opt__ __text__;\n"
+    "typedef struct { int quot, rem; } div_t; typedef struct { long quot, rem; } ldiv_t; typedef struct { long long quot, rem; } lldiv_t;\n"
+    "div_t div(int a, int b __with__(b != 0)); ldiv_t ldiv(long a, long b __with__(b != 0)); lldiv_t lldiv(long long a, long long b __with__(b != 0));\n"
     "FILE *fopen(const char *p __text__, const char *m __text__) __owned__ __opt__; int fclose(FILE *f __owned__); FILE *tmpfile(void) __owned__ __opt__; int remove(const char *p __text__); int rename(const char *a __text__, const char *b __text__);\n"
     "FILE *__acrt_iob_func(unsigned i __with__(i <= 2)) __from__(0); int fflush(FILE *f __opt__); int feof(FILE *f); int ferror(FILE *f); void clearerr(FILE *f); void rewind(FILE *f); long ftell(FILE *f); int fseek(FILE *f, long n, int w);\n"
     "int fgetc(FILE *f); int getc(FILE *f); int ungetc(int c, FILE *f); int fputc(int c, FILE *f); int putc(int c, FILE *f); int fputs(const char *s __text__, FILE *f); void perror(const char *s __text__);\n"

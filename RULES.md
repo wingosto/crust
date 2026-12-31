@@ -48,6 +48,7 @@ that the function changes. An argument that the call itself may change is read o
    both own all that they point to.
    The same goes for the parts of any expression, because C may work them out in any order: `l->v[0] = add(l, x);` is an
    error if `add` may move the list. Write `int k = add(l, x); l->v[0] = k;`.
+   So is using a variable in one part that another part assigns, as in `v[i] + i++`. In C that is undefined.
 5. `const` goes all the way down: through a `const` pointer nothing can be freed or replaced. A `const` local only borrows.
 6. A pointer and its `COUNT` change together: `*l = (struct list){v, n, cap};`
 7. No reading memory as another type, no numbers that become pointers, no removing `const`.
@@ -61,8 +62,17 @@ that the function changes. An argument that the call itself may change is read o
 12. A global may not hold a borrowed pointer.
 13. Nothing is promised to GCC without proof: `restrict` is ignored, attributes such as `noreturn` or `packed`, most
     `#pragma`s and flags such as `-Ofast` are refused.
-14. A function without source here must be `UNSAFE`. About 110 library functions are known: memory, `str...`, `ctype.h`,
-    `math.h`, files (`fopen fgets fread fprintf fclose`...), `printf snprintf sscanf`, `sprintf` (the program stops when the text does not fit), and `assert`. Not `gets`, `strtok`, `qsort`.
+14. A function without source here must be `UNSAFE`. About 130 library functions are known: memory, `str...`, `ctype.h`,
+    `math.h`, files (`fopen fgets fread fprintf fclose`...), `printf snprintf sscanf`, `sprintf` (the program stops when the text does not fit), and `assert`. Not `gets`.
+15. Some of them are read in a special way:
+    - `qsort(v, n, sizeof *v, cmp)`: `cmp` is a function `int cmp(const void *a, const void *b)` in the same file that casts `a` and `b`, or puts
+      them in variables, as pointers to what is in the array. It may not change them, nor use globals that own memory if the array belongs to one. The sort is
+      crust's own merge sort: whatever `cmp` answers, it stays inside the array.
+    - `strtok(s, " ")` and `strtok(NULL, " ")`: in one function, on one variable that does not change. How far it got is
+      kept per function, not in the library, so two functions or threads do not disturb each other.
+    - `strtod(s, &end)`, `strtol(s, &end, 10)` and the rest of that family: `end` points into `s`. `NULL` is fine too.
+    - `memchr(v, c, n)` gives a pointer into `v`, which has to be an array of `char`.
+    - `div(a, b)`, `ldiv` and `lldiv`: the program stops if `b` is 0.
 
 ## Threads
 
@@ -180,7 +190,7 @@ push(&l, 5);
 ## Safe code that is refused today
 
 `pthread_create` and `CreateThread` (use `parallel()`), `goto` backwards, arrays of pointers that change, borrowed pointers in globals, arrays whose size is not
-constant, structs with a flexible array at the end, unions without `WHEN`, `qsort` and other functions that take `void *`,
+constant, structs with a flexible array at the end, unions without `WHEN`, `bsearch` and functions of your own that take `void *`,
 a borrowed pointer to something that may end in the list of an array (`struct s a[1] = {{&x}};`: start with `{0}`, then `a[0] = (struct s){&x};`),
 a whole struct with pointers as one value in the list of an array or a global (`struct s a[1] = {b};`: use `a[0] = b;`),
 functions with `...` of your own, `setjmp`, assembly, and structures with two owners (a doubly linked list, a graph with

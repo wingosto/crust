@@ -708,6 +708,13 @@ static int store_call(struct reader *r, int var, int vt, int x)
     if (r->bad) return 0;
     if (noted(r, f, W_TEXT) && !noted(r, f, W_COUNT)) { length_as(r, vt, x, last); int g = code(r, x); return FILL("{ $ = $; $__n = $ ? __builtin_strlen($) + 1 : 0; }", var, g, var, var, var); }
     if (!noted(r, f, W_OWNED) && !noted(r, f, W_FROM)) { no(r, "a function that returns a borrowed pointer"); return 0; }
+    if (knows(r, x, W_F_MEMCHR)) {      /* what is left from there on: of all that it looks in, not only of the part */
+        int from = arg(r, n, 0);
+        if (!pure(r, from)) { no(r, "memchr() with side effects in it: put the pointer in a variable first"); return 0; }
+        int s = code(r, from), many = length(r, from), g = code(r, x);
+        length_as(r, vt, x, last);
+        return FILL("{ const char *from_ = (const char *)($); size_t many_ = (size_t)($); $ = $; $__n = $ ? many_ - (size_t)((const char *)$ - from_) : 0; }", s, many, var, g, var, var, var);
+    }
     int c = with_type(r, f, W_COUNT); struct map m = {0};
     if (c <= 0) c = leaf(r, E_NUM, W_ONE);
     arg_map(r, f, n, &m);
@@ -997,14 +1004,14 @@ static int arg_code(struct reader *r, int e, int f, int i, const struct map *m, 
         int fine = pure(r, c);
         if (!fine || !pure(r, a)) if (j || !fine) wrong(r, "what ", name, " needs depends on something with side effects", 0, "");
         for (int b = 0; b < call.n; b++) apart(r, c, arg(r, call, b));
-        if (j) { int q = code(r, c); q = need(r, q, "with", name, e); ints_add(pre, q); }
+        if (j) { int q = code(r, c); if (map_has(&r->lib, fname) || fname == W_F_QSORT) q = need(r, q, "value", name, e); else q = need(r, q, "with", name, e); ints_add(pre, q); }
     }
     if (r->bad) return 0;
     int below = with_type(r, t, W_K_BELOW);
     if (below > 0) { int x = code(r, a), n = subst(r, below, m); n = code(r, n); return ck(r, x, n, 0, "below", name, e); }
     if (k != Y_PTR) { if (is_ptr(r, a)) no(r, "a pointer where something else belongs"); return code(r, a); }
     int nothing = null(r, a), opt = noted(r, t, W_OPT), text = noted(r, t, W_TEXT), count = with_type(r, t, W_COUNT), own = noted(r, t, W_OWNED);
-    if (noted(r, t, W_K_FIXED) && map_has(&r->lib, fname)) { if (!nothing) wrong(r, "", fname, "() needs NULL for ", name, " here"); return W_ZERO; }
+    if (noted(r, t, W_K_FIXED) && map_has(&r->lib, fname)) { if (!nothing) wrong(r, "", fname, "() needs NULL for ", name, ", or & and a pointer"); return W_ZERO; }
     if (text && count < 0 && snd(r, a).k == E_STR) {
         if (!ty(r, real(r, ty(r, rt).to)).fixed) wrong(r, "\"...\" may not be written to: ", name, " has to be a const char *", 0, "");
         return code(r, a);
@@ -1084,6 +1091,13 @@ static int call_code(struct reader *r, int e)
         else { int g = code(r, n.a), q = need(r, intern(r, "f_ != 0"), "call", 0, e); x = FILL("({ __auto_type f_ = $; $; f_; })($)", g, q, all); }
         if (knows(r, e, intern(r, "strcpy"))) x = FILL("({ char *d_ = $; const char *q_ = $; __builtin_memmove(d_, q_, __builtin_strlen(q_) + 1); d_; })", a0, a1);
         if (knows(r, e, intern(r, "strcat"))) x = FILL("({ char *d_ = $; const char *q_ = $; __builtin_memmove(d_ + __builtin_strlen(d_), q_, __builtin_strlen(q_) + 1); d_; })", a0, a1);
+        if (knows(r, e, W_F_MEMCHR)) { int s = spelled(r, y.to, W_NONE); x = FILL("(($)$)", s, x); }
+        if (knows(r, e, W_F_QSORT)) {
+            int s = spelled(r, to_of(r, r->kids.v[y.params + 1]), W_NONE), n1 = out.v[1], g = id_of(r, arg(r, n, 3));
+            if (!g) g = id_of(r, snd(r, arg(r, n, 3)).a);
+            map_set(&r->w.helps, W_F_QSORT, 1);
+            x = FILL("crust_sort_($, $, sizeof($), (int (*)(const void *, const void *))$)", a0, n1, s, g);
+        }
         if (knows(r, e, W_F_SPRINTF)) {      /* no more than there is room for, and then it has to have been all */
             int d = arg(r, n, 0), few = single(r, d);
             if (few) wrong(r, "", few, " is used as an array, and without a note it points to one char: write COUNT(...) after it", 0, "");
@@ -1492,7 +1506,7 @@ static int var_code(struct reader *r, struct node v)
         if (y.k == Y_PTR) no(r, "a static pointer");
         if (!r->bad) lasting(r, t, init ? init : make(r, (struct node){.k = E_INIT}), fixed ? FOREVER : LOCAL_LIST);
         if (scope_get(r, name)) wrong(r, "", name, " hides another variable", 0, "");
-        if (tool_name(r, name)) no(r, "a name that the tool uses itself");
+        if (tool_name(r, name) && !v.c) no(r, "a name that the tool uses itself");
         if (r->bad) return 0;
         scope_add(r, name, t);
         int s = spelled(r, t, name);
@@ -1500,7 +1514,7 @@ static int var_code(struct reader *r, struct node v)
         int l = list_code(r, in), q = fits(r, t, in, leaf(r, E_ID, name));
         return FILL(fixed ? "static $ = $; $" : "$ = $; $", s, l, q);
     }
-    if (tool_name(r, name)) no(r, "a name that the tool uses itself");
+    if (tool_name(r, name) && !v.c) no(r, "a name that the tool uses itself");
     if (scope_get(r, name)) wrong(r, "", name, " hides another variable", 0, "");
     if (y.k == Y_PTR && fixed) no(r, "a static pointer");
     if (r->bad) return 0;
@@ -1596,8 +1610,19 @@ static int body_code(struct reader *r, int f)      /* what is in the function nu
 {
     if (r->fns.v[f].body > 1) return r->fns.v[f].body;
     int s = ast(r, f);
+    if (!r->bad) s = special(r, f, s);
     if (!r->bad) r->fns.v[f].body = s;
     return s;
+}
+static void comparisons(struct reader *r)      /* the functions that can be for qsort */
+{
+    for (size_t i = 0; i < r->fn.p.n; i++) {
+        int f = r->fn.p.v[i].v;
+        if (r->fn.p.v[i].k < 0 || !may_compare(r, r->fns.v[f])) continue;
+        int s = body_code(r, f);
+        if (!r->bad) compares(r, f, s);
+        r->bad = 0; r->dead = 0; r->deep = 0; r->tmp.n = 0;      /* what is wrong with it is said later */
+    }
 }
 struct var { int name, t; };
 LIST(vars, struct var)
@@ -1696,6 +1721,28 @@ static void write_begin(struct reader *r, int f)      /* after begin_fn */
     map_free(seen);
 }
 static void at_fn(struct reader *r, struct fn f) { at_line(r, f.file, r->t.v[f.tok].line); }
+static int used_in(const struct reader *r, int body, int g, int f)
+{
+    const char *s = say(r, body);
+    if (g == W_F_QSORT) return strstr(s, "crust_sort_(") != 0;
+    return map_has(&r->lib, f) ? strstr(s, say(r, g)) != 0 : strstr(s, "crust_tok") != 0;
+}
+static void help(struct reader *r, struct text *t, int body)      /* the functions of special.h that the body needs, once in a file */
+{
+    for (size_t i = 0; i < r->w.helps.p.n; i++) {
+        int g = r->w.helps.p.v[i].k, f = r->w.helps.p.v[i].v;
+        if (g < 0 || !used_in(r, body, g, f)) continue;
+        put(t, "\n#ifndef CRUST_HELP_"); put(t, say(r, g)); put(t, "\n#define CRUST_HELP_"); put(t, say(r, g)); put(t, "\n");
+        if (g == W_F_QSORT) put(t, SORT_HELP);
+        else if (!map_has(&r->lib, f)) put(t, TOKEN_HELP);
+        else {
+            int base = ty(r, map_get(&r->lib, g)).nparams > 4, to = spelled(r, ty(r, map_get(&r->lib, g)).to, W_NONE), b = intern(r, base ? ", int base" : ""), c = intern(r, base ? ", base" : "");
+            int text = FILL("static __attribute__((unused)) $ $(const char *s, size_t *used$) { char *e = 0; $ v = $(s, &e$); *used = (size_t)(e - s); return v; }\n", to, g, b, to, f, c);
+            put(t, say(r, text));
+        }
+        put(t, "#endif\n");
+    }
+}
 /* The function number f as plain C with checks, as a word. Its body has to be read, and begin_fn done. */
 static int function_code(struct reader *r, int f)
 {
@@ -1743,15 +1790,20 @@ static int function_code(struct reader *r, int f)
         ints_add(&first, s);
     }
     r->w.on = 0;
-    int out = 0;
+    int out = 0, casts = 0;
+    if (x.cast && !r->bad) {      /* const void *a: from here on it is what it is taken for */
+        int a = r->kids.v[y.params], b = r->kids.v[y.params + 2], t = r->kids.v[y.params + 1], p = spelled_as(r, t, "first_"), q = spelled_as(r, t, "second_"), s = spelled(r, t, a), u = spelled(r, t, b);
+        casts = FILL("$ = $; $ = $; { $ = first_; $ = second_; (void)$; (void)$; ", p, a, q, b, s, u, a, b);
+    }
     if (!r->bad) {
         struct text t = {0}; int to = r->t.v[x.brace].at;
         for (size_t i = (size_t)r->w.sent; i < r->w.parallels.n; i++) put(&t, say(r, r->w.parallels.v[i]));
+        help(r, &t, body);
         for (int i = x.start; i < to; i++) text_add(&t, r->text.v[i]);
-        put(&t, "{ ");
+        put(&t, "{ "); put(&t, say(r, casts));
         for (size_t i = 0; i < later.n; i++) { int q = later.v[i]; ints_add(&first, q); }
         for (size_t i = 0; i < first.n; i++) { if (i) put(&t, " "); put(&t, say(r, first.v[i])); }
-        put(&t, "\n"); put(&t, say(r, body)); put(&t, say(r, end)); put(&t, "\n}\n");
+        put(&t, "\n"); put(&t, say(r, body)); put(&t, say(r, end)); put(&t, casts ? "\n}}\n" : "\n}\n");
         out = name_of(&r->names, &t);
         free(t.v);
     }
@@ -1762,5 +1814,5 @@ static void writer_free(struct writer w)
 {
     map_free(w.steady); map_free(w.tables); map_free(w.temps); map_free(w.moved); map_free(w.regrown);
     free(w.log.v); free(w.cache.v); free(w.starts.v); free(w.asked.v);
-    map_free(w.race); map_free(w.workers); free(w.calls.v); free(w.parallels.v);
+    map_free(w.race); map_free(w.workers); map_free(w.helps); free(w.calls.v); free(w.parallels.v);
 }

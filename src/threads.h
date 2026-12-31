@@ -323,6 +323,7 @@ static void look_call(struct reader *r, struct locks *s, int e)
     if (!f) { race(r, s, "calls through a pointer, so nobody knows what the thread runs", 0, ""); look_in(r, s, c.a, VALUE); }
     else if (denied(r, f) && !body_of(r, f)) race(r, s, "calls ", f, "(), which is not made for threads");
     else map_set(&s->calls, f, 1);
+    if (f == W_F_QSORT && !body_of(r, f) && c.n == 4) { struct node g = snd(r, arg(r, c, 3)); if (g.k == E_UN) g = snd(r, g.a); map_set(&s->calls, g.s, 1); c.n = 3; }
     for (int i = 0; i < c.n; i++) look_in(r, s, arg(r, c, i), VALUE);
 }
 static void look_in_(struct reader *r, struct locks *s, int e, int top)
