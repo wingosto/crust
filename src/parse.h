@@ -243,7 +243,7 @@ static int struct_(struct reader *r)
     text = name_of(&r->names, &s);
     free(s.v);
     if (cur(r) == W_LCUR && deeper(r)) {
-        size_t from = r->tmp.n;
+        size_t from = r->tmp.n; int open = r->i;
         take(r);
         while (!r->bad && !got(r, W_RCUR)) {
             struct specs b = specs(r);
@@ -267,6 +267,7 @@ static int struct_(struct reader *r)
         struct members m = {0};
         m.n = (int)(r->tmp.n - from); m.at = keep(r, from);
         int k = shapes_add(&r->shapes, m);
+        ints_add(&r->bodies, k); ints_add(&r->bodies, open);
         map_set(&r->structs, text, k);
         r->threaded |= text == W_MUTEX;
     }
@@ -743,7 +744,8 @@ static int merged(struct reader *r, int name, int was, int now)      /* the note
 }
 static int function(struct reader *r, int a, int store, struct decl d)      /* whether it has a body */
 {
-    int old = map_get(&r->fn, d.name); struct tok k = r->t.v[a];
+    int old = map_get(&r->fn, d.name), at = r->i; struct tok k = r->t.v[a];
+    ints_add(&r->written, d.name); ints_add(&r->written, a); ints_add(&r->written, at); ints_add(&r->written, d.t); ints_add(&r->written, cur(r) == W_LCUR);
     struct fn f = {.stops = !!(store & IS_NORETURN), .name = d.name, .t = d.t, .tok = a, .file = k.file, .start = k.at};
     if (old >= 0) {
         f.stops |= r->fns.v[old].stops; f.t = merged(r, d.name, r->fns.v[old].t, d.t);
@@ -847,6 +849,6 @@ static void reader_free(struct reader r)      /* after owners_clear */
     names_free(r.names); free(r.text.v); free(r.t.v); free(r.nodes.v); free(r.types.v); free(r.kids.v); free(r.tmp.v); free(r.msg.v);
     map_free(r.entries); map_free(r.typedefs); map_free(r.structs); map_free(r.fn); map_free(r.consts); map_free(r.globals); map_free(r.enums); map_free(r.enumt); map_free(r.inside); map_free(r.outside);
     map_free(r.mine_static); map_free(r.hasinit); map_free(r.values); map_free(r.mine); map_free(r.vec);
-    free(r.shapes.v); free(r.fns.v); free(r.nums.v); free(r.odd.v); free(r.skipped.v);
+    free(r.shapes.v); free(r.written.v); free(r.bodies.v); free(r.fns.v); free(r.nums.v); free(r.odd.v); free(r.skipped.v);
     map_free(r.seen); free(r.trusted.v); map_free(r.lib); map_free(r.known); map_free(r.used); free(r.scope.v); free(r.blocks.v);
 }

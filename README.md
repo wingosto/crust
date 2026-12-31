@@ -46,6 +46,7 @@ crust a.c -c -o a.o                     one file of a program that is built in a
 crust program.c --check                 only say what is wrong, and which checks stay
 crust program.c --emit -o safe.c        the C with its checks, as GCC gets it
 crust old.c --notes -o new.c            a copy with the notes that crust can guess
+crust a.c b.c --notes -o folder         the same for several files, with their headers
 ```
 
 Without a `-O` flag it builds with `-O3`. Flags that could change what the code means, such as `-Ofast`, are refused.
@@ -55,12 +56,19 @@ Without a `-O` flag it builds with `-O3`. Flags that could change what the code 
 `--notes` is where to start with a program that has no notes yet. It writes a copy in which it has added the notes it can guess, and lists them:
 
 ```
-old.c:4: after v: COUNT(n)
-old.c:9: after ): OWNED OPT COUNT(n)
+old.c:4: after next: OWNED OPT
+old.c:9: after v: COUNT(n)
+old.c:15: after ): OWNED OPT COUNT(n)
 ```
 
-It goes by the loops around an index, by the functions that a pointer is given to, and by what a function returns. It does this for functions in the file itself,
-not in its headers, and not for the members of a struct. These are guesses, but a wrong one is no risk: `crust` checks them like notes that you wrote, and then
+If `-o` names a folder and not a `.c` file, the copies go there, together with the headers of the program that they include. Files keep the folders that they were in.
+What one file shows counts for the others: a function in a header gets its notes there too. `crust` never writes over your files, nor over any other file that is there already.
+
+It goes by the loops around an index, by the functions that a pointer is given to, by what a function returns, and for the members of a struct by what is put
+in them, freed and compared with NULL. It writes no notes for globals and locals, and none in a header where a parameter has no name or another one than in the function: it says so there.
+
+Notes are not always enough. Where a program changes a pointer and its length one after the other, or gives away what a struct owns without `TAKE`, the code itself
+has to change. `crust new.c --check` says where. These are guesses, but a wrong one is no risk: `crust` checks them like notes that you wrote, and then
 refuses the program or stops it.
 
 This was measured on 407 C files from TheAlgorithms/C, cJSON and inih that `crust` refused without notes. With only the guessed notes it accepts 127 of them.

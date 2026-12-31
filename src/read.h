@@ -71,6 +71,7 @@ struct reader {
     struct map mine, vec;
     int anon, threaded;
     struct map seen; struct ints trusted;      /* functions that were looked at, and those that are UNSAFE */
+    struct ints written, bodies;      /* for --notes. written: all declarations of functions: name, first token, last token, type, has it a body. bodies: a struct's number and its { */
     struct map lib, known, used;      /* functions of the C library: their types. used: functions that were called */
     struct ints scope, blocks;        /* name, type, name, type...: the last one counts. blocks: where each block starts */
     struct owner o; struct writer w;

@@ -8,6 +8,7 @@ Normal C plus notes. Notes are macros from `notes.h` that expand to nothing in a
     crust one.c -c -o one.o               one file of a program that is built in another way
     crust program.c --emit -o safe.c      the C with its checks, as GCC gets it
     crust old.c --notes -o new.c          a copy with the notes that crust can guess: a start for a program without notes
+    crust a.c b.c --notes -o folder       the same for several files, with their headers
 
 It works as in Rust:
 

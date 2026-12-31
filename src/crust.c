@@ -19,7 +19,8 @@ static const char USAGE[] =
     "    crust a.c -c -o a.o                       one file of a program that is built in another way\n"
     "    crust a.c --check                         only say what is wrong and which checks stay\n"
     "    crust a.c --emit -o safe.c                the C with its checks, as GCC gets it\n"
-    "    crust a.c --notes -o b.c                  a copy with the notes that crust guesses, to go on from\n";
+    "    crust a.c --notes -o b.c                  a copy with the notes that crust guesses, to go on from\n"
+    "    crust a.c b.c --notes -o folder           the same for several files and their headers\n";
 /* max-inline: the checks make a function look bigger than it is, and -O2 would leave small ones out of line; 30 is what -O3 has */
 /* ivopts: GCC 16.1 can delete a bounds check there, see prover/gcc_ivopts_bug.c */
 static const char *const SAFE[] = {"-fwrapv", "-fno-strict-aliasing", "-ftrivial-auto-var-init=zero", "-fno-delete-null-pointer-checks", "-fno-aggressive-loop-optimizations", "-fno-ivopts", "--param=max-inline-insns-auto=30", "-fsanitize=float-cast-overflow,bool", "-fsanitize-trap=float-cast-overflow,bool",
@@ -533,7 +534,7 @@ static int arguments(struct driver *d, const struct ints *args)      /* 0: somet
         else if (has_start(s, "-") && flag_ok(s)) { level |= has_start(s, "-O"); standard |= has_start(s, "-std"); add_flag(d, w, 0); }
         else { printf("ERROR the flag %s is not allowed: it could change what the code means\n", s); return 0; }
     }
-    if (!d->files.n || !d->out && !d->check && !d->notes || d->notes && (d->files.n > 1 || d->given || d->check || d->emit || d->out && d->files.n && !strcmp(str(d, d->out), str(d, d->files.v[0]))) || objects && d->files.n > 1 || d->emit && (d->files.n > 1 || !d->out) || d->given && !d->emit) { fputs(USAGE, stdout); return 0; }
+    if (!d->files.n || !d->out && !d->check && !d->notes || d->notes && (d->given || d->check || d->emit || d->out && d->files.n && !strcmp(str(d, d->out), str(d, d->files.v[0]))) || objects && d->files.n > 1 || d->emit && (d->files.n > 1 || !d->out) || d->given && !d->emit) { fputs(USAGE, stdout); return 0; }
     if (!level) flag(d, "-O3");
     if (!standard) flag(d, "-std=gnu17");
     return 1;
@@ -559,12 +560,25 @@ static int same_word(const char *s COUNT(n), size_t n, size_t i, const char *w T
     if (!stands(s, n, i, w)) return 0;
     return !is_word(w[0]) || (!i || !is_word(s[i - 1])) && (i + m >= n || !is_word(s[i + m]));
 }
+static void put_source(struct text *t, const struct reader *r, size_t i)      /* the token i as the user wrote it: __count__ was COUNT */
+{
+    const char *w = i < r->t.n ? word(&r->names, r->t.v[i].v) : ""; size_t n = strlen(w);
+    int note = n > 4 && w[0] == '_' && w[1] == '_' && w[n - 1] == '_' && flags_of(r->t.v[i].v) & NOTE;
+    if (!note) { put(t, w); return; }
+    for (size_t k = 2; k + 2 < n; k++) text_add(t, w[k] >= 'a' && w[k] <= 'z' ? (char)(w[k] - 32) : w[k]);
+}
 static int around(const struct reader *r, const struct text *src, size_t from, size_t to, size_t i)      /* the words before and after are those of the token i too */
 {
-    const char *a = i ? word(&r->names, r->t.v[i - 1].v) : "", *b = i + 1 < r->t.n ? word(&r->names, r->t.v[i + 1].v) : ""; size_t n = strlen(a);
+    struct text a = {0}, b = {0};
+    if (i) put_source(&a, r, i - 1);
+    put_source(&b, r, i + 1);
+    size_t n = a.n;
+    text_add(&a, 0); text_add(&b, 0);
     while (from && is_space(src->v[from - 1])) from--;
     while (to < src->n && is_space(src->v[to])) to++;
-    return from >= n && same_word(src->v, src->n, from - n, a) && (!b[0] || same_word(src->v, src->n, to, b));
+    int yes = from >= n && same_word(src->v, src->n, from - n, a.v) && (b.n == 1 || same_word(src->v, src->n, to, b.v));
+    free(a.v); free(b.v);
+    return yes;
 }
 static size_t in_source(const struct reader *r, const struct text *src, int tok)      /* where the token ends in the user's file; 0: it cannot be told, as in a macro */
 {
@@ -584,44 +598,238 @@ static void no_comments(struct text *t)      /* spaces in their place */
         for (; i < end; i++) if (t->v[i] != '\n') t->v[i] = ' ';
     }
 }
-static int write_notes(struct driver *d)      /* the user's file, with the notes that suggest.h finds */
+/* All notes that were found, as places in the user's files. Each file is read with those that are known by then: what one file says of a struct or a function in a header counts for the others. */
+struct found { int path, at, line, after, words; };      /* at: behind which character; 0: it cannot be told. words 0: a header with other names */
+LIST(founds, struct found)
+struct copy { int path; struct text src, bare; };      /* bare: without comments */
+LIST(copies, struct copy)
+struct insert { int at, words; };      /* in the preprocessed text */
+LIST(inserts, struct insert)
+
+static int plain_path(struct driver *d, int path)      /* a/./b/../c.h is a/c.h, with / everywhere */
 {
-    struct text x = {0}, src = {0}, bare = {0}, out = {0}; struct reader r = {0}; struct edits all = {0}; struct ints ends_at = {0}; int path = d->files.v[0], bad = 0, put_in = 0;
-    int at = temp_path(d, 0, ".i");
-    read_text(d, at, &x); read_text(d, path, &src);
-    put_n(&bare, src.v, src.n); no_comments(&bare);
-    begin(&r); put_n(&r.text, x.v, x.n); split(&r, &x); promises(&r); top(&r);
-    if (r.bad) { printf("ERROR %s\n", r.msg.n ? "this file cannot be read: see crust --check" : "this file cannot be read"); bad = 1; }
-    else suggest(&r, &all);
-    int file = short_path(&d->w, path);
-    for (size_t i = 0; i < all.n; i++) {
-        struct tok k = r.t.v[all.v[i].tok]; size_t e = !strcmp(say(&r, k.file), str(d, file)) ? in_source(&r, &bare, all.v[i].tok) : 0;
-        ints_add(&ends_at, (int)e);
-        printf("%s:%d: after %s:%s%s\n", say(&r, k.file), k.line, say(&r, k.v), say(&r, all.v[i].words), e ? "" : "      (not written: this place is made by a macro or is in another file)");
-        put_in += e > 0;
-    }
-    if (!bad && d->out) {
-        if (put_in && !contains(src.v, src.n, "notes.h")) put(&out, "#include \"notes.h\"\n");
-        for (size_t i = 0; i <= src.n; i++) {
-            for (size_t k = 0; k < all.n; k++) if (ends_at.v[k] > 0 && (size_t)ends_at.v[k] == i) put(&out, say(&r, all.v[k].words));
-            if (i < src.n) text_add(&out, src.v[i]);
+    struct text t = {0}, of = {0};
+    put(&of, str(d, path)); text_add(&of, 0);
+    const char *s = of.v; size_t n = of.n - 1;
+    for (size_t i = 0; i < n;) {
+        size_t e = i;
+        while (e < n && !SLASH(s[e])) e++;
+        size_t len = e - i, up = t.n;
+        if (len == 1 && s[i] == '.' || !len && i) { i = e + 1; continue; }
+        if (len == 2 && s[i] == '.' && s[i + 1] == '.' && t.n > 1) {
+            up--;
+            while (up && t.v[up - 1] != '/') up--;
+            if (!(t.n - up == 3 && t.v[up] == '.' && t.v[up + 1] == '.') && t.v[up] != '/') { t.n = up; i = e + 1; continue; }
         }
-        if (!write_file(str(d, d->out), &out)) { int e = cannot_write(d); printf("ERROR %s\n", str(d, e)); bad = 1; }
+        put_n(&t, &s[i], len);
+        if (e < n) text_add(&t, '/');
+        i = e + 1;
     }
-    if (!bad) printf("%d notes. These are guesses: crust --check says which ones hold, and what is still missing\n", put_in);
-    free(x.v); free(src.v); free(bare.v); free(out.v); free(all.v); free(ends_at.v); owners_clear(&r); reader_free(r);
+    int id = name_of(&d->w.names, &t);
+    free(t.v); free(of.v);
+    return id;
+}
+static int path_of(struct driver *d, const struct reader *r, int file)      /* the whole path of a file of the user, that a token only has the last part of; 0: there are two such files */
+{
+    int found = 0;
+    for (size_t i = 0; i < r->mine.p.n; i++) {
+        int raw = name_text(&d->w.names, say(r, r->mine.p.v[i].k)), p = 0;
+        p = plain_path(d, raw);
+        const char *s = str(d, p), *w = say(r, file); size_t n = strlen(s), m = strlen(w);
+        if (n < m || strcmp(&s[n - m], w) || n > m && s[n - m - 1] != '/') continue;
+        if (found && found != p) return 0;
+        found = p;
+    }
+    return found;
+}
+static size_t copy_of(struct driver *d, struct copies *l, int path)
+{
+    for (size_t i = 0; i < l->n; i++) if (l->v[i].path == path) return i;
+    struct text src = {0}, bare = {0};
+    read_text(d, path, &src); put_n(&bare, src.v, src.n); no_comments(&bare);
+    copies_add(l, (struct copy){path, src, bare});
+    return l->n - 1;
+}
+static void put_words(struct text *t, const char *s TEXT)      /* COUNT(n) as the preprocessor leaves it: __count__(n) */
+{
+    static const char *const all[] = {"COUNT", "OWNED", "OPT", "TEXT", "FROM"};
+    size_t n = strlen(s);
+    for (size_t i = 0; i < n;) {
+        int k = -1;
+        for (size_t j = 0; j < COUNT_OF(all); j++) if (same_word(s, n, i, all[j])) k = (int)j;
+        if (k < 0) { text_add(t, s[i]); i++; continue; }
+        put(t, "__");
+        for (size_t j = 0; all[k][j]; j++) { text_add(t, (char)(all[k][j] + 32)); i++; }
+        put(t, "__");
+    }
+}
+static void put_known(struct driver *d, struct reader *r, struct copies *l, const struct founds *all, struct inserts *in)      /* where the known notes go in the preprocessed text, in order */
+{
+    for (size_t k = 0; k < all->n; k++) {
+        struct found f = all->v[k]; int known = -1, same = 0;
+        for (size_t i = 0; i < r->t.n && f.at && f.words; i++) {
+            struct tok t = r->t.v[i];
+            if (t.line != f.line || t.sys || strcmp(say(r, t.v), str(d, f.after))) continue;
+            if (t.file != known) { int p = path_of(d, r, t.file); known = t.file; same = p == f.path; }
+            if (!same) continue;
+            size_t c = copy_of(d, l, f.path), e = in_source(r, &l->v[c].bare, (int)i);
+            if (e != (size_t)f.at) continue;
+            inserts_add(in, (struct insert){t.end, f.words});
+            for (size_t j = in->n - 1; j && in->v[j].at < in->v[j - 1].at; j--) { struct insert x = in->v[j]; in->v[j] = in->v[j - 1]; in->v[j - 1] = x; }
+            break;
+        }
+    }
+}
+static int find_notes(struct driver *d, int i, struct copies *l, struct founds *all, struct ints *mine)      /* how many are new; -1: the file cannot be read */
+{
+    struct text x = {0}, y = {0}; struct reader a = {0}, r = {0}; struct inserts in = {0}; struct ints shift = {0}; struct edits new = {0}; int at = temp_path(d, i, ".i"), more = 0;
+    read_text(d, at, &x);
+    begin(&a); put_n(&a.text, x.v, x.n); split(&a, &x);
+    for (size_t k = 0; k < a.mine.p.n; k++) { int raw = name_text(&d->w.names, say(&a, a.mine.p.v[k].k)); int p = plain_path(d, raw); if (!ints_has(mine, p)) ints_add(mine, p); }
+    put_known(d, &a, l, all, &in);
+    size_t from = 0;
+    for (size_t k = 0; k < in.n; k++) {
+        struct insert w = in.v[k]; size_t n = 0;
+        while (from < x.n && from < (size_t)w.at) { text_add(&y, x.v[from]); from++; }
+        n = y.n; put_words(&y, str(d, w.words));
+        int more_text = (int)(y.n - n); ints_add(&shift, more_text);
+    }
+    while (from < x.n) { text_add(&y, x.v[from]); from++; }
+    begin(&r); put_n(&r.text, y.v, y.n); split(&r, &y); promises(&r); top(&r);
+    if (r.bad) more = -1; else suggest(&r, &new);
+    for (size_t k = 0; k < new.n; k++) {
+        struct tok t = r.t.v[new.v[k].tok]; int before = 0; size_t j = 0;
+        for (size_t q = 0; q < in.n && in.v[q].at + before < t.end; q++) before += shift.v[q];
+        while (j + 1 < a.t.n && a.t.v[j].at != t.at - before) j++;
+        int path = path_of(d, &r, t.file), said = path ? path : name_text(&d->w.names, say(&r, t.file)); size_t e = 0;
+        if (path && new.v[k].words) { size_t c = copy_of(d, l, path); e = in_source(&a, &l->v[c].bare, (int)j); }
+        struct found f = {said, (int)e, t.line, name_text(&d->w.names, say(&r, t.v)), name_text(&d->w.names, say(&r, new.v[k].words))}; int old = 0;
+        for (size_t q = 0; q < all->n && !old; q++) { struct found o = all->v[q]; old = o.path == f.path && o.at == f.at && o.line == f.line && o.after == f.after && o.words == f.words; }
+        if (!old) { founds_add(all, f); more++; }
+    }
+    free(x.v); free(y.v); free(in.v); free(shift.v); free(new.v);
+    owners_clear(&a); reader_free(a); owners_clear(&r); reader_free(r);
+    return more;
+}
+static int noted_copy(struct driver *d, struct copies *l, const struct founds *all, int path, int out)      /* writes one file with its notes */
+{
+    struct text t = {0}; size_t c = copy_of(d, l, path); int any = 0;
+    for (size_t k = 0; k < all->n; k++) any |= all->v[k].path == path && all->v[k].at && all->v[k].words;
+    if (any && !contains(l->v[c].src.v, l->v[c].src.n, "notes.h")) put(&t, "#include \"notes.h\"\n");
+    size_t n = l->v[c].src.n;
+    struct inserts in = {0};
+    for (size_t k = 0; k < all->n; k++) {
+        struct found f = all->v[k];
+        if (f.path != path || !f.at || !f.words) continue;
+        int first = !strcmp(str(d, f.words), " OWNED");      /* OWNED OPT, not OPT OWNED */
+        inserts_add(&in, (struct insert){f.at, f.words});
+        for (size_t j = in.n - 1; j && (in.v[j].at < in.v[j - 1].at || first && in.v[j].at == in.v[j - 1].at); j--) { struct insert x = in.v[j]; in.v[j] = in.v[j - 1]; in.v[j - 1] = x; }
+    }
+    size_t k = 0;
+    for (size_t i = 0; i <= n; i++) {
+        while (k < in.n && (size_t)in.v[k].at == i) { put(&t, str(d, in.v[k].words)); k++; }
+        if (i < n) { char ch = l->v[c].src.v[i]; text_add(&t, ch); }
+    }
+    int ok = write_file(str(d, out), &t);
+    if (!ok) printf("ERROR cannot write %s\n", str(d, out));
+    free(t.v); free(in.v);
+    return ok;
+}
+static int folder(const char *s TEXT)      /* makes it, and those that it is in */
+{
+#ifdef _WIN32
+    if (strchr(s, '"') || strchr(s, '%')) { puts("ERROR a folder with a \" or a % in its name"); return 0; }
+#endif
+    struct text c = {0}, t = {0};
+#ifdef _WIN32
+    size_t n = strlen(s);
+    for (size_t i = 0; i < n; i++) text_add(&t, s[i] == '/' ? '\\' : s[i]);
+    text_add(&t, 0);
+    put(&c, "mkdir "); shell_word(&c, t.v); put(&c, " 2>nul");
+#else
+    put(&c, "mkdir -p "); if (s[0] == '-') put(&t, "./"); put(&t, s); text_add(&t, 0); shell_word(&c, t.v); put(&c, " 2>/dev/null");
+#endif
+    text_add(&c, 0);
+    int e = system(c.v);      /* it may be there already: then writing in it works, or says that it does not */
+    free(c.v); free(t.v);
+    return e != -1;
+}
+static size_t common(const char *a TEXT, const char *b TEXT, size_t most)      /* how much of the folders is the same, up to a / */
+{
+    size_t n = 0, at = 0;
+    while (n < most && a[n] && a[n] == b[n]) { n++; if (a[n - 1] == '/') at = n; }
+    return at;
+}
+static int write_copies(struct driver *d, struct copies *l, const struct founds *all, const struct ints *mine)      /* -o names a folder: the files that were given and their own headers go there, each in the folder that it was in */
+{
+    struct ints files = {0}, to = {0}, done = {0}; struct text t = {0}; int own = d->include, ok = 1;
+    own = plain_path(d, own);
+    for (size_t i = 0; i < d->files.n; i++) { int p = d->files.v[i]; p = plain_path(d, p); if (!ints_has(&files, p)) ints_add(&files, p); }
+    for (size_t i = 0; i < mine->n; i++) {
+        const char *s = str(d, mine->v[i]), *o = str(d, own); size_t n = strlen(o);
+        if (!ints_has(&files, mine->v[i]) && !(has_start(s, o) && s[n] == '/')) { int p = mine->v[i]; ints_add(&files, p); }
+    }
+    const char *first = str(d, files.v[0]); size_t base = strlen(first);
+    for (size_t i = 0; i < files.n; i++) { const char *s = str(d, files.v[i]); base = common(first, s, base); }
+    base = common(first, first, base);
+    for (size_t i = 0; i < files.n; i++) {
+        const char *s = &str(d, files.v[i])[base];
+        if (has_start(s, "../") || s[0] == '/' || s[0] && s[1] == ':') { printf("ERROR %s is not in one folder with the other files: start crust from a folder that has them all in it\n", str(d, files.v[i])); ok = 0; }
+        t.n = 0; put(&t, str(d, d->out)); put(&t, "/"); put(&t, s); text_add(&t, 0);
+        int out = name_text(&d->w.names, t.v); ints_add(&to, out);
+        if (is_there(str(d, out))) { printf("ERROR %s is there already, and crust does not write over it: name a new folder\n", str(d, out)); ok = 0; }
+    }
+    for (size_t i = 0; i < to.n && ok; i++) {
+        t.n = 0; put(&t, str(d, to.v[i]));
+        while (t.n && t.v[t.n - 1] != '/') t.n--;
+        if (t.n) t.n--;
+        text_add(&t, 0);
+        int in = name_text(&d->w.names, t.v);
+        if (!ints_has(&done, in)) { ok = folder(str(d, in)); ints_add(&done, in); }
+        if (ok) ok = noted_copy(d, l, all, files.v[i], to.v[i]);
+        if (ok) printf("written: %s\n", str(d, to.v[i]));
+    }
+    free(files.v); free(to.v); free(done.v); free(t.v);
+    return ok;
+}
+static int write_notes(struct driver *d)
+{
+    struct founds all = {0}; struct copies l = {0}; struct ints mine = {0}; int bad = 0, more = 1, main_file = d->files.v[0], whole = d->out && (d->files.n > 1 || !ends(str(d, d->out), ".c")), n = 0;
+    main_file = plain_path(d, main_file);
+    for (int pass = 0; pass < 5 && more && !bad; pass++) {
+        more = 0;
+        for (size_t i = 0; i < d->files.n && !bad; i++) {
+            int k = find_notes(d, (int)i, &l, &all, &mine);
+            if (k < 0) { printf("ERROR %s cannot be read: see crust --check\n", str(d, d->files.v[i])); bad = 1; } else more += k;
+        }
+    }
+    for (size_t i = 0; i < all.n; i++) {
+        struct found f = all.v[i]; int here = whole || !d->out || f.path == main_file;
+        if (!f.words) { printf("%s:%d: the parameters have other names here than in the function itself, or none: no notes for it here\n", str(d, f.path), f.line); continue; }
+        printf("%s:%d: after %s:%s%s\n", str(d, f.path), f.line, str(d, f.after), str(d, f.words), !f.at ? "      (not written: this place is made by a macro)" : here ? "" : "      (not written: this is in a header. Give -o a folder instead of a .c file)");
+        n += f.at && here;
+    }
+    if (!bad && whole) bad = !write_copies(d, &l, &all, &mine);
+    else if (!bad && d->out && is_there(str(d, d->out))) { printf("ERROR %s is there already, and crust does not write over it: name a new file\n", str(d, d->out)); bad = 1; }
+    else if (!bad && d->out) bad = !noted_copy(d, &l, &all, main_file, d->out);
+    if (!bad) printf("%d notes. These are guesses: crust --check says which ones hold, and what is still missing\n", n);
+    for (size_t i = 0; i < l.n; i++) { struct text a = TAKE(l.v[i].src), b = TAKE(l.v[i].bare); free(a.v); free(b.v); }
+    free(l.v); free(all.v); free(mine.v);
     return bad;
 }
 static int only_notes(struct driver *d)
 {
-    struct jobs l = {0};
-    look_over(d, &l, 0); run_all(&l);
-    int e = l.v[0].status, c = l.v[1].status;
+    struct jobs l = {0}; int bad = 0;
+    for (int i = 0; i < (int)d->files.n; i++) look_over(d, &l, i);
+    run_all(&l);
+    for (int i = 0; i < (int)d->files.n; i++) {
+        int e = l.v[i * 2].status, c = l.v[i * 2 + 1].status;
+        if (!e && !c) continue;
+        int x = complaint(d, i, e ? "_e.err" : "_0.err", "the C compiler says: ", 1500);
+        printf("ERROR %s\n", str(d, x)); bad = 1;
+    }
     jobs_free(l);
-    if (!e && !c) return write_notes(d);
-    int x = complaint(d, 0, e ? "_e.err" : "_0.err", "the C compiler says: ", 1500);
-    printf("ERROR %s\n", str(d, x));
-    return 1;
+    return bad ? 1 : write_notes(d);
 }
 int main(int argc, char **argv)
 {
