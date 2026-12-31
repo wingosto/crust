@@ -430,6 +430,26 @@ static int length_(struct reader *r, int e)
     return 0;
 }
 static int length(struct reader *r, int e) { int x = 0; if (deeper(r)) x = length_(r, strip(r, e)); r->deep--; return r->bad ? 0 : x; }
+static int measured(struct reader *r, int e)      /* length() of it is what strlen() just said: then there is a zero, unless it is null */
+{
+    e = strip(r, e);
+    if (null(r, e)) return 1;
+    struct node n = nd(r, e);
+    if (n.k == E_STR) return 1;
+    if (n.k == E_CAST) return measured(r, n.a);
+    if (n.k == E_IF) return measured(r, n.b) && measured(r, n.c);
+    if (n.k != E_AT && n.k != E_MEM) return 0;
+    int t = typ(r, e);
+    return !r->bad && !is_table(r, e) && real_kind(r, t) == Y_PTR && noted(r, ty(r, t).nnotes ? t : real(r, t), W_TEXT);
+}
+static int text_from(struct reader *r, int e)      /* the same, or a function gives it and says that it is TEXT */
+{
+    int x = strip(r, e);
+    while (nd(r, x).k == E_CAST) x = strip(r, nd(r, x).a);
+    if (nd(r, x).k != E_CALL || knows(r, x, W_N_TAKE)) return measured(r, e);
+    int f = callee(r, x);
+    return !r->bad && noted(r, f, W_TEXT) && !noted(r, f, W_COUNT);
+}
 static int reborn(struct reader *r, int a, int e)      /* memory that is zero, or was the same kind before: it may hold pointers */
 {
     int x = strip(r, e);
@@ -485,14 +505,17 @@ static void only_read(struct reader *r, int t, int e)      /* a place of the typ
 {
     if (!r->bad && !null(r, e) && !ty(r, real(r, to_of(r, t))).fixed) no(r, "\"...\" may not be written to: this has to be a const char *");
 }
-static int zeroed(struct reader *r, int q, int p, int n, int where)      /* the word p, just stored in a member that owns text, has to have its zero; const, so nobody can take it away later */
+static int zeroed(struct reader *r, int q, int p, int n, int where, int e)      /* the word p, just stored in a member that owns text, has to have its zero; const, so nobody can take it away later */
 {
     int t = real(r, to_of(r, q));
     if (!is_char(r, t)) no(r, "text that is not char");
     if (!ty(r, t).fixed) no(r, "OWNED TEXT in a struct has to be const char *: a change could remove the zero at its end");
+    int sure = text_from(r, e), opt = noted(r, q, W_OPT);
+    if (sure && opt) return p;
     int c = FILL("$ has a zero at its end", p), k = check_add(r, (struct check){.kind = K_NEEDS, .i = c, .node = where}, "str");
     k = number_of(r, k);
-    return noted(r, q, W_OPT) ? FILL("!$ || STR_($, $, $)", p, p, n, k) : FILL("STR_($, $, $)", p, n, k);
+    if (sure) return FILL("TXT_($, $)", p, k);
+    return opt ? FILL("!$ || STR_($, $, $)", p, p, n, k) : FILL("STR_($, $, $)", p, n, k);
 }
 
 /* ---- numbers with side effects get a name first, so that a check can look at them again */
@@ -780,7 +803,7 @@ static int fits(struct reader *r, int t, struct node v, int at)      /* the chec
         if (text && noted(r, l.t, W_OWNED)) {
             if (c >= 0) no(r, "OWNED TEXT with a COUNT");
             int q = code_plain(r, l.p), n = length_as(r, l.t, l.e, 0);
-            q = zeroed(r, l.t, q, n, l.p); q = FILL("(void)($);", q);
+            q = zeroed(r, l.t, q, n, l.p, l.e); q = FILL("(void)($);", q);
             ints_add(&r->tmp, q); continue;
         }
         if (text) {
@@ -1012,7 +1035,7 @@ static int arg_code(struct reader *r, int e, int f, int i, const struct map *m, 
         if (have_fixed && !fixed) wrong(r, "const memory for ", name, ", which may be written", 0, "");
         int p = code(r, a), l = length(r, a), c = FILL("$ has a zero at its end", p), spot = check_add(r, (struct check){.kind = K_NEEDS, .i = c, .name = name, .node = e}, "str");
         spot = number_of(r, spot);
-        int q = opt ? FILL("($ ? STR_($, $, $) : 0)", p, p, l, spot) : FILL("STR_($, $, $)", p, l, spot);
+        int sure = measured(r, a), q = sure ? opt ? p : FILL("TXT_($, $)", p, spot) : opt ? FILL("($ ? STR_($, $, $) : 0)", p, p, l, spot) : FILL("STR_($, $, $)", p, l, spot);
         if (!fixed) { int s = spelled(r, ptr_to(r, to), W_NONE); q = FILL("($)$", s, q); }
         if (fname == W_F_SNPRINTF || fname == W_F_SPRINTF) {
             int d0 = code(r, arg(r, call, 0)), n0 = fname == W_F_SPRINTF ? length(r, arg(r, call, 0)) : code(r, arg(r, call, 1)), d1 = code(r, arg(r, call, 0));
@@ -1266,7 +1289,7 @@ static int regrow(struct reader *r, int x, int b, int op)      /* s->p = ... */
     if (r->bad) return 0;
     if (plain_set && text && noted(r, q, W_OWNED)) {
         if (count >= 0 || !pure(r, x)) no(r, "OWNED TEXT with a COUNT, or in a place with side effects");
-        int temp_word = intern(r, "t_"), s = spelled(r, pointer(r, q), temp_word), st = store(r, temp_word, real(r, q), b), z = zeroed(r, q, temp_word, intern(r, "t___n"), x), p = place_code(r, x);
+        int temp_word = intern(r, "t_"), s = spelled(r, pointer(r, q), temp_word), st = store(r, temp_word, real(r, q), b), z = zeroed(r, q, temp_word, intern(r, "t___n"), x, b), p = place_code(r, x);
         return FILL("({ $ = 0; size_t t___n = 0; $ (void)($); $ = t_; })", s, st, z, p);
     }
     if (plain_set && text) {
@@ -1414,7 +1437,8 @@ static int return_pointer(struct reader *r, int e, int t, int f)      /* t: what
         int pre = 0, h = temp_of(r, t, e, &pre), q = 0;
         if (text) {
             if (!is_char(r, to_of(r, t))) no(r, "text that is not char");
-            q = opt ? FILL("!$ || ($ && __builtin_memchr($, 0, $__n))", h, h, h, h) : FILL("($ && __builtin_memchr($, 0, $__n))", h, h, h);
+            int sure = text_from(r, e);
+            q = sure ? opt ? W_ONE : h : opt ? FILL("!$ || ZERO_($, $__n)", h, h, h) : FILL("($ && ZERO_($, $__n))", h, h, h);
             q = need(r, q, "str", 0, strip(r, e));
         } else {
             int n = W_ONE;

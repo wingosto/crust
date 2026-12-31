@@ -128,7 +128,9 @@ static void put_head(struct text *t)
     "#endif\n"
     "#define CK_(i, n, k) ({ unsigned long long i_ = (unsigned long long)(i); if (__builtin_expect(i_ >= (n), 0)) FAIL_(k); i_; })\n"
     "#define CE_(i, n, k) ({ unsigned long long i_ = (unsigned long long)(i); if (__builtin_expect(i_ > (n), 0)) FAIL_(k); i_; })\n"
-    "#define STR_(p, n, k) ({ const char *s_ = (const char *)(p); if (__builtin_expect(!s_ || !__builtin_memchr(s_, 0, (n)), 0)) FAIL_(k); s_; })\n"
+    "#define ZERO_(p, n) ({ const char *z_ = (p); __SIZE_TYPE__ m_ = (n); m_ && !z_[m_ - 1] || __builtin_memchr(z_, 0, m_); })\n"      /* a zero in there: the last one mostly is */
+    "#define STR_(p, n, k) ({ const char *s_ = (const char *)(p); if (__builtin_expect(!s_ || !ZERO_(s_, (n)), 0)) FAIL_(k); s_; })\n"
+    "#define TXT_(p, k) ({ const char *s_ = (const char *)(p); if (__builtin_expect(!s_, 0)) FAIL_(k); s_; })\n"
     "#define REALLOC_(p, o, n) ({ __SIZE_TYPE__ o_ = (o), n_ = (n); char *r_ = realloc((p), n_); if (r_ && n_ > o_) __builtin_memset(r_ + o_, 0, n_ - o_); (void *)r_; })\n"
     "#define NEED_(c, k) ({ if (__builtin_expect(!(c), 0)) FAIL_(k); (void)0; })\n");
 }

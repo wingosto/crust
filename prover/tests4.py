@@ -59,6 +59,8 @@ W = {
 'static_assert_wrong': ({'a.c': '#include <assert.h>\n#include "notes.h"\n_Static_assert(sizeof(int) == 4, "int"); static_assert(1 + 1 == 2, "two");\nint main(void) { int a[2] = {0}; static_assert(sizeof a == 9, "a"); if (a[0]) { _Static_assert(1, "x"); } else a[1] = 3; return a[1] - 3; }\n'}, 'a.c -o p.exe', ['static assertion failed', 'NOT SAFE'], None),
 'macros': ({'a.c': N + '#define fail_1() ((void)0)\nint main(int argc, char **argv) { int a[2] = {0}; return a[argc + 5]; }'}, 'a.c -o p.exe', ['1 are checked'], ''),
 }
+MEASURED = (Path(__file__).parent / 'samples' / 'measured.c').read_text(encoding='utf-8')      # text whose length was just taken: 0 is right, each other number has no zero somewhere, or is null
+W |= {f'measured_{i}': ({'a.c': MEASURED}, f'a.c -o p.exe -DWHICH={i}', ['SAFE'], 'stopped: text without a zero' if i else '10 5 1 2 2 4 world') for i in range(13)}
 def run(job):
     n, (files, args, want, says) = job; args = args.split() if isinstance(args, str) else args
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
