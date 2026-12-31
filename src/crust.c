@@ -398,6 +398,15 @@ static void build(struct driver *d, struct ints *bad, struct ints *left)
 }
 
 /* ---- where things are */
+static int claim(const char *dir TEXT)      /* only one can make this file: mkdir may say yes to two at once */
+{
+    struct text t = {0};
+    put(&t, dir); put(&t, "/claim"); text_add(&t, 0);
+    FILE *f OWNED = fopen(t.v, "wx"); int ok = f != 0;
+    if (f) fclose(f);
+    free(t.v);
+    return ok;
+}
 static int make_dir(struct driver *d)
 {
     const char *base = 0;
@@ -417,7 +426,7 @@ static int make_dir(struct driver *d)
         put(&c, "mkdir -m 700 "); shell_word(&c, t.v); put(&c, " 2>/dev/null");
 #endif
         text_add(&c, 0);
-        ok = !system(c.v);
+        ok = !system(c.v) && claim(t.v);
     }
     if (ok) d->dir = name_text(&d->w.names, t.v); else fputs("crust: cannot make a folder for temporary files\n", stderr);
     free(t.v); free(c.v);
@@ -428,7 +437,13 @@ static void drop_dir(struct driver *d)
     static const char *const tails[] = {".i", "_0.o", "_l.o", ".o", "_list.c", "_run.c", "_e.args", "_e.out", "_e.err", "_0.args", "_0.out", "_0.err", "_nm.args", "_nm.out", "_nm.err", "_list.args", "_list.out", "_list.err", "_run.args", "_run.out", "_run.err", "_link.args", "_link.out", "_link.err", "_v.args", "_v.out", "_v.err"};
     for (int i = 0; i <= (int)d->files.n; i++) for (size_t k = 0; k < COUNT_OF(tails); k++) { int p = temp_path(d, i, tails[k]); remove(str(d, p)); }
     struct text c = {0};
-    put(&c, "rmdir "); shell_word(&c, str(d, d->dir)); text_add(&c, 0);
+    put(&c, str(d, d->dir)); put(&c, "/claim"); text_add(&c, 0); remove(c.v);
+    c.n = 0;
+#ifdef _WIN32
+    put(&c, "rmdir "); shell_word(&c, str(d, d->dir)); put(&c, " 2>nul"); text_add(&c, 0);
+#else
+    put(&c, "rmdir "); shell_word(&c, str(d, d->dir)); put(&c, " 2>/dev/null"); text_add(&c, 0);
+#endif
     system(c.v);
     free(c.v);
 }

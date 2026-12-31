@@ -1,0 +1,8 @@
+cursor.c:10: k is used, but what it points into was taken out  [b5]
+cursor.c:11: c is used, but what it points into was taken out  [b6]
+cursor.c:12: b is used, but what it points into was taken out  [b7]
+cursor.c:13: c is used, but what it points into was taken out  [b8]
+cursor.c:6: c is used, but what it points into was taken out  [b1]
+cursor.c:7: c is used, but what it points into was taken out  [b2]
+cursor.c:8: c is used, but what it points into was taken out  [b3]
+cursor.c:9: b is used, but what it points into was taken out  [b4]

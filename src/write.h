@@ -1532,7 +1532,7 @@ static int stmt_code_(struct reader *r, struct node n)
         scope_close(r);
         return two.head ? FILL("{ $ $ {$$ } else {$$ } }", a, two.head, h, two.body, g, b) : FILL("{ $$$ }", a, g, b);
     }
-    case S_CASE: { if (!n.a) return intern(r, "default: ;"); int x = code(r, n.a); return FILL("case $: ;", x); }
+    case S_CASE: { if (!n.a) return intern(r, "default: ;"); int x = code_plain(r, n.a); return FILL("case $: ;", x); }      /* GCC works it out, and refuses what is not constant */
     case S_BREAK: return intern(r, "break;");
     case S_CONTINUE: return intern(r, "continue;");
     case S_GOTO: return FILL("goto $;", n.s);

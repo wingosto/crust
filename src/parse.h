@@ -584,6 +584,7 @@ static int stmt_(struct reader *r)
     struct tok k = r->t.v[r->i]; struct node w = {.file = k.file, .line = k.line};
     if (r->bad) return 0;
     switch (k.v) {
+    case W_ASSERT: take(r); skip(r); w.k = S_EMPTY; want(r, W_SEMI); return make(r, w);
     case W_LCUR: {
         size_t from = r->tmp.n;
         take(r);
@@ -741,7 +742,7 @@ static void one(struct reader *r, int a)      /* one declaration at the top of t
 {
     if (got(r, W_SEMI)) return;
     if (got(r, W_N_GONE)) { solver_gone(r); return; }
-    if (cur(r) == W_ASSERT) { r->msg.n = 0; stop(r); return; }
+    if (got(r, W_ASSERT)) { skip(r); want(r, W_SEMI); return; }      /* GCC looks at it */
     struct specs s = specs(r);
     if (r->bad || got(r, W_SEMI)) return;
     while (!r->bad) {

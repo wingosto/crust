@@ -934,8 +934,10 @@ static void call(struct reader *r, int e, struct state *st)
         use(r, x, st); whole(r, x, st);
         int to = spot(r, x, &st->into), t = r->bad ? 0 : typ(r, x), why = intern(r, "what it points into was taken out");
         if (!r->bad && !to) oops_text(r, "TAKE from something that is not followed");
-        int ks = r->bad ? -1 : kinds(r, t);
-        for (int i = 0; i < set_size(r, to) && !r->bad; i++) kill_(r, st, set_at(r, to, i), why, 0, 0, ks);
+        int ks = r->bad ? -1 : kinds(r, t), stays = 0; struct node b = snd(r, x);      /* p in TAKE(p->next) stays: what *p owns does not hold *p, as when a function gets p and does it */
+        while (b.k == E_MEM || b.k == E_AT) b = snd(r, b.a);
+        if (b.k == E_ID && !glob(r, b.s) && !owns(r, b.s)) { int v = var_type(r, b.s); if (v && is_ptr_type(r, v)) stays = b.s; }
+        for (int i = 0; i < set_size(r, to) && !r->bad; i++) kill_(r, st, set_at(r, to, i), why, 0, stays, ks);
         map_free(was); free(log.v);
         return;
     }
