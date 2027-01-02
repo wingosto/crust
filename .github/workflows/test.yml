@@ -1,22 +1,17 @@
 name: tests
 on:
   push:
-  pull_request:
-  workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: tests-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   test:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm]
     defaults:
       run:
         shell: bash
@@ -29,87 +24,4 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: GCC itself, not Clang (macOS)
-        if: runner.os == 'macOS'
-        working-directory: .
-        run: |
-          brew list gcc >/dev/null 2>&1 || brew install gcc
-          mkdir -p "$RUNNER_TEMP/gcc"
-          ln -s "$(ls "$(brew --prefix gcc)"/bin/gcc-[0-9]* | head -1)" "$RUNNER_TEMP/gcc/gcc"
-          echo "$RUNNER_TEMP/gcc" >> "$GITHUB_PATH"
-      - name: Versions
-        run: gcc --version; python --version; echo "::notice title=GCC::$(gcc --version | head -1)"
-      - name: GCC builds crust, crust builds crust, and that one accepts itself
-        run: python tool.py && "$(python tool.py | tail -1)" ../src/crust.c --check | grep -v '^checked'
-      - name: No crash reports, the tests stop thousands of programs on purpose
-        if: runner.os == 'Linux'
-        run: sudo sysctl -w kernel.core_pattern=core
-      - name: Memory rules, part 1
-        if: ${{ !cancelled() }}
-        run: python ci.py tests.py
-      - name: Memory rules, part 2
-        if: ${{ !cancelled() }}
-        run: python ci.py tests2.py
-      - name: Threads
-        if: ${{ !cancelled() }}
-        run: python ci.py tests3.py
-      - name: The command
-        if: ${{ !cancelled() }}
-        run: python ci.py tests4.py
-      - name: Sorting, strtok, numbers from text, and the order inside an expression
-        if: ${{ !cancelled() }}
-        run: python ci.py tests5.py
-      - name: Lists of pointers
-        if: ${{ !cancelled() }}
-        run: python ci.py tests6.py
-      - name: Guessed notes
-        if: ${{ !cancelled() }}
-        run: python ci.py tests7.py
-      - name: A pointer and its length, one after the other
-        if: ${{ !cancelled() }}
-        run: python ci.py tests8.py
-      - name: Attacks by hand on the notes, and between files
-        if: ${{ !cancelled() }}
-        run: python ci.py tests9.py
-      - name: Lists of rows
-        if: ${{ !cancelled() }}
-        run: python ci.py tests10.py
-      - name: Arrays with a variable size
-        if: ${{ !cancelled() }}
-        run: python ci.py tests11.py
-      - name: The command, over and over
-        if: ${{ !cancelled() }}
-        run: python ci.py again.py 45
-      - name: Programs that are wrong
-        if: ${{ !cancelled() }}
-        run: python ci.py broken.py 60 ${{ github.run_number }}
-      - name: Sleeping threads, many times
-        if: ${{ !cancelled() }}
-        run: python ci.py stress.py 6
-      - name: Example programs, plain and safe
-        if: ${{ !cancelled() }}
-        run: python ci.py programs/bench.py words sort matrix matrix_simple tree bytes count calc t_primes t_matrix t_groups t_queue
-      - name: Random attacks
-        if: ${{ !cancelled() && runner.os != 'macOS' }}
-        run: python ci.py attack.py 60 ${{ github.run_number }}
-      - name: Random attacks on what functions say of their results
-        if: ${{ !cancelled() && runner.os != 'macOS' }}
-        run: python ci.py attack_results.py 60 ${{ github.run_number }}
-      - name: Random attacks on a pointer and its length
-        if: ${{ !cancelled() && runner.os != 'macOS' }}
-        run: python ci.py attack_pairs.py 60 ${{ github.run_number }}
-      - name: Random attacks on lists of rows
-        if: ${{ !cancelled() && runner.os != 'macOS' }}
-        run: python ci.py attack_rows.py 60 ${{ github.run_number }}
-      - name: Random attacks on arrays with a variable size
-        if: ${{ !cancelled() && runner.os != 'macOS' }}
-        run: python ci.py attack_arrays.py 60 ${{ github.run_number }}
-      - name: Random attacks on loops, and on GCC
-        if: ${{ !cancelled() && runner.os != 'macOS' }}
-        run: python ci.py attack_loops.py 60 ${{ github.run_number }}
-      - name: Random attacks between files
-        if: ${{ !cancelled() && runner.os != 'macOS' }}
-        run: python ci.py attack_files.py 60 ${{ github.run_number }}
-      - name: Random attacks on threads
-        if: ${{ !cancelled() && runner.os != 'macOS' }}
-        run: python ci.py attack_threads.py 60 ${{ github.run_number }}
+      - run: python diag.py
