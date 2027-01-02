@@ -5,13 +5,14 @@ permissions:
   contents: read
 jobs:
   test:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.os }} ${{ matrix.flags }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm]
+        flags: ["", "-fno-tree-dominator-opts", "-fno-code-hoisting"]
     defaults:
       run:
         shell: bash
@@ -19,6 +20,8 @@ jobs:
     env:
       PYTHONUTF8: 1
       LC_ALL: C
+      FLAGS: ${{ matrix.flags }}
+      ATTACKERS: 4
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
