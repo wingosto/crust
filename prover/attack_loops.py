@@ -1,9 +1,9 @@
 """Random inner loops with extreme numbers. The optimised program, with its unchecked copies of loops, must do exactly the same as the fully checked one that GCC does not optimise: same answer, or stop at the same place.
     python attack_loops.py [seconds] [seed]"""
-import os, random, re, subprocess, sys, tempfile, time, tool
+import os, platform, random, re, subprocess, sys, tempfile, time, tool
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-H=Path(__file__).parent; F=['-std=gnu17','-w']
+H=Path(__file__).parent; F=['-std=gnu17','-w']; MARCH='-march=x86-64-v3' if platform.machine().lower() in ('amd64','x86_64') else '-march=native'
 V={'int':['p','p2'],'unsigned':['q','q2'],'size_t':['r','r2','n'],'long long':['s','s2']}; NAMES=sum(V.values(),[])
 BIG=['0','1','2','3','7','8','9','-1','-2','-7','2147483647','2147483646','-2147483648','4294967295','4294967294','4294967290','2147483648','4294967296','4294967297','9223372036854775807','-9223372036854775807','18446744073709551615','18446744073709551613','4294967289','1431655765','4294967298','4294967299','4294967301','8589934595']
 def index(R,j):
@@ -38,7 +38,7 @@ def work(job):
             src='#include <stdio.h>\n#include <stdlib.h>\n#include "notes.h"\nstatic int g[8];\nstatic void look(int *x) { *x += 3; }\n'+''.join(fs)+f'static const unsigned long long rows[{M}][8] = {{'+', '.join('{'+', '.join(map(u,x))+'}' for x in rows)+'};\nstatic int at;\nstatic void one(int k, int m) { int a[8] = {3, 1, 4, 1, 5, 9, 2, 6}, b[8] = {0}; int p = (int)rows[m][0], p2 = (int)rows[m][1]; unsigned q = (unsigned)rows[m][2], q2 = (unsigned)rows[m][3]; size_t r = rows[m][4], r2 = rows[m][5]; long long s = (long long)rows[m][6], s2 = (long long)rows[m][7]; unsigned x = 0; for (int i = 0; i < 8; i++) g[i] = 0;\nprintf("%d %d: ", k, m); switch (k) {\n'+''.join(f'case {k}: x = f{k}(a, b, 8, p, p2, q, q2, r, r2, s, s2); break;\n' for k in range(N))+f'}} printf("%u %d %d\\n", x, b[0], b[7]); }}\nvoid again(void) {{ while (at < {N*M}) {{ int k = at; at++; one(k / {M}, k % {M}); }} fflush(stdout); exit(0); }}\nint main(void) {{ again(); return 0; }}\n'
             q=d/'l.c'; q.write_text(src,encoding='utf-8'); out=[]
             for w in ('fast','slow'):
-                O=['-O0'] if w=='slow' else R.choice((['-O2'],['-O3'],['-O3','-march=x86-64-v3'],['-O1']))
+                O=['-O0'] if w=='slow' else R.choice((['-O2'],['-O3'],['-O3',MARCH],['-O1']))
                 t=d/f'{w}.c'; f,said=tool.checked(q,t,fast if w=='fast' else slow,F)
                 if f is None: bad.append((f'BUILD {said[:300]}','')); break
                 assert f.count('__builtin_abort()')==1; t.write_text('extern void again(void);\n'+f.replace('__builtin_abort()','again(); __builtin_abort()'),encoding='utf-8')
