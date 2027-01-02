@@ -639,12 +639,12 @@ static int inits(struct reader *r, int kind, int t)
 }
 
 /* ---- statements */
-static int sized_once(struct reader *r, int t, int name, int nr)      /* int v[n]: const size_t v_n_ = n; int v[v_n_]. So its size stays what it was when n changes */
+static int sized_once(struct reader *r, int t, int name, int nr)      /* int v[n]: size_t v_n_ = n; int v[v_n_]. So its size stays what it was when n changes. Not const: GCC 16.2 would work out n again for the array, and n may be a call that gives something else */
 {
     struct type y = r->types.v[t];
     if (y.k != Y_ARR && y.k != Y_PTR || !varies(r, t)) return t;
     if (y.k == Y_ARR && !is_fixed(r, y.size)) {
-        struct text w = {0}; struct type z = {.k = Y_INT, .text = W_SIZE_T, .fixed = 1};
+        struct text w = {0}; struct type z = {.k = Y_INT, .text = W_SIZE_T};
         put(&w, say(r, name)); put(&w, "_n"); if (nr) put_int(&w, nr); put(&w, "_");
         int size = name_of(&r->names, &w), c = type_new(r, z), v = make(r, (struct node){.k = S_VAR, .s = size, .t = c, .a = y.size, .c = 1});
         free(w.v);

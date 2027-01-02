@@ -1146,7 +1146,12 @@ static int arg_code(struct reader *r, int e, int f, int i, const struct map *m, 
     }
     if (r->bad) return 0;
     int below = with_type(r, t, W_K_BELOW);
-    if (below > 0) { int x = code(r, a), n = subst(r, below, m); n = code(r, n); return ck(r, x, n, 0, "below", name, e); }
+    if (below > 0) {      /* the second check is word for word what the function counts on. Without it -1 would be a large number here and a small one there, and so would a number that does not fit in the parameter */
+        int x = code(r, a), n = subst(r, below, m), v = intern(r, "v_"), id = leaf(r, E_ID, v), same = pairs_of(r, E_BIN, W_LT, id, n);
+        n = code(r, n); id = check_add(r, (struct check){.kind = K_INDEX, .i = x, .n = n, .name = name, .node = e}, "below"); id = number_of(r, id);
+        scope_open(r); scope_add(r, v, rt); same = code(r, same); int s = spelled(r, rt, v); scope_close(r);
+        return FILL("({ $ = CK_($, $, $); NEED_($, $); v_; })", s, x, n, id, same, id);
+    }
     if (k != Y_PTR) { if (is_ptr(r, a)) no(r, "a pointer where something else belongs"); return code(r, a); }
     int nothing = null(r, a), opt = noted(r, t, W_OPT), text = noted(r, t, W_TEXT), count = with_type(r, t, W_COUNT), own = noted(r, t, W_OWNED);
     if (noted(r, t, W_K_FIXED) && map_has(&r->lib, fname)) { if (!nothing) wrong(r, "", fname, "() needs NULL for ", name, ", or & and a pointer"); return W_ZERO; }

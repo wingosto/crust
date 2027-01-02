@@ -43,6 +43,7 @@ class P:
         if k == 6: return f'fill({row}, {w}, 1); if ({w} > 0) most((size_t)({w}), (size_t){last});'
         if k == 7: return f'memset({row}, 0, (size_t)({w}) * sizeof(int)); most((size_t)({w}), (size_t){last});'
         if k == 8 and r.random() < .4: i = r.choice(['n', 'm', '9']); return f'for (int i = 0; i < {i}; i++) {{ const int size = {r.choice(["n", "m", "i + 1", "m - i"])}; if (size < 1) break; int b[size]; {r.choice(["", "n = 2;", "m = 90;"])} b[i] = 1; past(i, (size_t)size); x += b[i]; }}'
+        if k == 8 and r.random() < .4: i = r.choice(['w', 'w + 1', 'w + 2', 'm']); return f'{{ int w = {r.choice(["n", "m", "7", "x + 3"])}; if (w > 0 && w < 60) {{ {r.choice(["", "const "])}int w0 = w; int b[{r.choice(["w--", "--w", "w -= 1"])}]; for (int i = 0; i < {i}; i++) {{ b[i] = i; past(i, sizeof b / sizeof(int)); past(i, (size_t)w0); x += b[i]; }} }} }}'      # the size must be worked out once
         if k == 8: i = r.choice(['n', 'm', 'x + 3', 'g']); return f'for (int i = 0; i < {i}; i++) {{ {row}[i] = i; past(i, (size_t){last}); }}'
         return f'memset({a}, 0, sizeof {a if not ptr else "*" + a});'
     def change(p): return p.r.choice(['n = 90;', 'm = 90;', 'n = m;', 'n++;', 'm--;', 'n = x;', 'up(&n);', 'g = 60;', 'n = n * 3;', 'm = 1;', 'x = 2;', 'n = 4; m = 5;', 'n = -2;'])

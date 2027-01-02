@@ -1,7 +1,7 @@
 """Random programs around what a function says of its result: COUNT, GIVES, BELOW and WITH, with arguments that the
 call itself changes, and numbers that become smaller or change their sign on the way in. The program knows what is
 really there and says so before every access. python attack_results.py [seconds] [seed]"""
-import sys, os, random, subprocess, tempfile, time, tool
+import re, sys, os, random, subprocess, tempfile, time, tool
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 H = Path(__file__).parent
@@ -36,8 +36,9 @@ def case(r, i):
         real = r.choice(['', 'n = n;']); t = r.randrange(1, 60)
         return f'static int get{i}(int *p COUNT({e}), {k} n, int i) {{ {real} return p[i]; }}\n', f'{pre} int *p OWNED OPT = calloc({t}, 4); real = {t}; if (p) {{ say(here); area[0] = get{i}(p, {arg}, here); puts("read"); }} free(p);'
     if how == 4:
-        note = r.choice([f'BELOW({e})', f'WITH(i >= 0 && i < ({e}))']); z = r.choice(KINDS)
-        return f'static int in{i}({z} i {note}, {k} n, int *q) {{ {write} real = 64; if ((long long)({e}) > 64) return n > 0; say(i); int x = area[i]; puts("read"); return x; }}\n', f'{pre} area[2] = in{i}({arg}, {number(r)}, {other});'
+        below = r.random() < .6; note = f'BELOW({e})' if below else f'WITH(i >= 0 && i < ({e}))'; z = r.choice(KINDS); num = number(r)
+        holds = re.sub(r'\bn\b', 'zn', re.sub(r'\bi\b', 'zi', f'i < ({e})' if below else f'i >= 0 && i < ({e})'))      # worked out by the program itself, with the numbers as the function gets them
+        return f'static int in{i}({z} i {note}, {k} n, int *q) {{ puts("in"); {write} real = 64; if ((long long)({e}) > 64) return n > 0; say(i); int x = area[i]; puts("read"); return x; }}\n', f'{pre} {{ {z} zi = ({z})({arg}); {k} zn = ({k})({num}); if (!({holds})) puts("no"); }} area[2] = in{i}({arg}, {num}, {other});'
     n = r.randrange(1, 40); less = r.choice([0, 0, 0, -1, -2]) if n > 2 else 0; m = r.choice(['', f'g.n = 1;', ])
     return '', f'static struct room big; struct grown g = {{big.mem, 0, 4, &big}}; {m} int here = {at}; g.p = more(g.from, &g.cap, {n}, {less}); g.n = g.cap; say(here); g.p[here] = 5; puts("read");'
 def program(seed):
@@ -52,8 +53,10 @@ def run(seed):
         for i in range(2):
             try: q = subprocess.run([str(x), *'x' * i], capture_output=True, text=True, errors='replace', timeout=20)
             except subprocess.TimeoutExpired: return 'hole', seed, 'never ends'
-            at = None
+            at = None; no = 0
             for l in q.stdout.splitlines():
+                no |= l == 'no'
+                if l == 'in' and no: return 'hole', seed, f'case {i}: a promise that does not hold'
                 if l.startswith('at '): at = [int(z) for z in l.split()[1::2]]
                 if l == 'read' and at and not 0 <= at[0] < at[1] % (1 << 64): return 'hole', seed, f'case {i}: {at}'
             stopped = 'stopped:' in q.stdout + q.stderr

@@ -1479,10 +1479,28 @@ static void begin_fn(struct reader *r, int f)
         r->kids.v[y.params + 3] = t;
     }
 }
+static int given_by_system(struct reader *r, struct type y)      /* the system calls main(), and nobody checks that: only what it really gives. begin_fn has added COUNT(argc) */
+{
+    if (y.nparams != 0 && y.nparams != 4 && y.nparams != 6) return 0;
+    for (int i = 0; i < y.nparams; i += 2) {
+        int t = r->kids.v[y.params + i + 1]; struct type q = ty(r, t), in = ty(r, real(r, t));
+        if (!i) { if (q.nnotes || in.nnotes || in.k != Y_INT || real_text(r, t) != W_INT) return 0; continue; }
+        if (in.k != Y_PTR || real_kind(r, in.to) != Y_PTR || !is_char(r, ty(r, real(r, in.to)).to)) return 0;
+        struct type each = ty(r, in.to);
+        for (int j = 0; j < each.nnotes; j += 2) if (r->kids.v[each.notes + j] != W_TEXT) return 0;
+        for (int j = 0; j < q.nnotes; j += 2) {
+            if (i != 2 || r->kids.v[q.notes + j] != W_COUNT) return 0;
+            struct node c = snd(r, r->kids.v[q.notes + j + 1]);
+            if (c.k != E_ID || c.s != r->kids.v[y.params]) return 0;
+        }
+    }
+    return 1;
+}
 static void owners(struct reader *r, int f)      /* checks the function number f; r->bad says what is wrong */
 {
     struct fn x = r->fns.v[f]; struct type y = ty(r, x.t); struct ints all = {0}; struct state st = {0}; struct map labels = {0};
     r->o.w = x.body;
+    if (x.name == W_MAIN && !given_by_system(r, y)) oops_text(r, "main() has to be  int main(void)  or  int main(int argc, char **argv)  without other notes");
     walk(r, x.body, &all);
     for (size_t i = 0; i < all.n && !r->bad; i++) {
         struct node n = nd(r, all.v[i]);

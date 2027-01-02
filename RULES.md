@@ -278,4 +278,4 @@ without checks. Other checks in an innermost loop can stop the compiler from usi
 function (`&a[i * n]` with `COUNT(n)`) and it is checked once a row. `prover/programs/bench.py` measures it, also against Rust.
 
 GCC itself can be wrong: GCC 16.1 can delete a bounds check at `-O2` (`prover/gcc_ivopts_bug.c`), and can take an index that counts down for a constant.
-`crust` turns those two steps off (`-fno-ivopts`, `-fno-tree-vrp`).
+`crust` turns those two steps off (`-fno-ivopts`, `-fno-tree-vrp`). GCC 16.2 works out the size of an array twice if it is a `const` variable: `crust` uses one that is not `const`.
