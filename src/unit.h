@@ -132,6 +132,7 @@ static void put_head(struct text *t)
     "#else\n"
     "#define FAIL_(k) __builtin_trap()\n"
     "#endif\n"
+    "#define SIZE_(...) (sizeof(__VA_ARGS__) ? sizeof(__VA_ARGS__) : 1)\n"      /* to divide by: int [3][0] has rows of 0 bytes */
     "#define CK_(i, n, k) ({ unsigned long long i_ = (unsigned long long)(i); if (__builtin_expect(i_ >= (n), 0)) FAIL_(k); i_; })\n"
     "#define CE_(i, n, k) ({ unsigned long long i_ = (unsigned long long)(i); if (__builtin_expect(i_ > (n), 0)) FAIL_(k); i_; })\n"
     "__attribute__((noinline, cold, pure, unused)) static int crust_zero_(const char *s, __SIZE_TYPE__ n) { return __builtin_memchr(s, 0, n) != 0; }\n"

@@ -525,7 +525,7 @@ static int length_(struct reader *r, int e)
     struct type y = ty(r, real(r, raw));
     if (y.k == Y_ARR && !is_table(r, e)) {
         if (n.k == E_ID && !y.size && !scope_get(r, n.s) && map_has(&r->outside, n.s) && !map_has(&r->inside, n.s)) { no_name(r, "this file does not say how long it is, write its size between the [ ]: ", n.s); return 0; }
-        if (n.k == E_ID && (!y.size || is_fixed(r, y.size) && !fold(r, y.size).ok)) return FILL("(sizeof($) / sizeof($[0]))", n.s, n.s);
+        if (n.k == E_ID && (!y.size || is_fixed(r, y.size) && !fold(r, y.size).ok)) return FILL("(sizeof($) / SIZE_($[0]))", n.s, n.s);
         if (!y.size) { no(r, "an array of unknown size"); return 0; }
         int x = code(r, y.size);
         return FILL("(size_t)($)", x);
@@ -620,7 +620,7 @@ static int length_as(struct reader *r, int to, int e, int inner)      /* the sam
     if (kb == Y_VOID) {
         if (holds(r, a, H_RAW) && !reborn(r, a, e)) no(r, "memory that is not cleared becomes something with pointers in it");
         int s = spelled(r, t.to, W_NONE);
-        return FILL("($ / sizeof($))", n, s);
+        return FILL("($ / SIZE_($))", n, s);
     }
     if (!same(r, a, b) && !(is_char(r, a) && is_char(r, b))) no(r, "one kind of pointer becomes another");
     return n;
