@@ -104,6 +104,9 @@ jobs:
       - name: Random attacks on arrays with a variable size
         if: ${{ !cancelled() && runner.os != 'macOS' }}
         run: python ci.py attack_arrays.py 60 ${{ github.run_number }}
+      - name: Random attacks on loops, and on GCC
+        if: ${{ !cancelled() && runner.os != 'macOS' }}
+        run: python ci.py attack_loops.py 60 ${{ github.run_number }}
       - name: Random attacks between files
         if: ${{ !cancelled() && runner.os != 'macOS' }}
         run: python ci.py attack_files.py 60 ${{ github.run_number }}

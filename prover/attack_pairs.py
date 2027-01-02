@@ -45,7 +45,7 @@ def split(src):      # each function alone: one that is refused does not hide th
     a = src.index('static void f0('); b = src.index('int main('); fs = src[a:b].split('static void f')[1:]
     return [src[:a] + 'static void f' + f + 'int main(int argc, char **argv) { (void)argv; int v0 = argc % 3; struct s z = {calloc(2, 4), calloc(8, 2), 1, 2, 3, NULL}; f' + str(i) + '(&z, v0); look(&z); free(z.v); free(z.w); puts("end"); return 0; }\n' for i, f in enumerate(fs)]
 def work(job):
-    seed, sec, guard, exe, name = job; m = importlib.import_module(name); end = time.time() + sec; n = {'refused': 0, 'ok': 0, 'stopped': 0, 'slow': 0}; bad = []; why = {}
+    seed, sec, guard, exe, name = job; m = importlib.import_module(name); end = time.time() + sec; n = {'refused': 0, 'ok': 0, 'stopped': 0, 'slow': 0, 'GCC itself crashed': 0}; bad = []; why = {}
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         d = Path(d); c = d / 'a.c'; q = d / 'a.i'; t = d / 'g.c'; x = d / 'g.exe'
         while time.time() < end:
@@ -57,6 +57,7 @@ def work(job):
                 if f is None:
                     n['refused'] += 1; w = re.sub(r' *\[\w+\]', '', said.splitlines()[0]).split(': ', 1)[-1][:90] if said else ''; why[w] = why.get(w, 0) + 1; continue
                 g = subprocess.run(['gcc', random.choice(('-O1', '-O2')), *tool.STRICT, '-std=gnu17', *tool.SAFE, *attack.NB, *attack.INC, str(t), guard, *attack.W, '-o', str(x)], capture_output=True, text=True)
+                if 'internal compiler error' in g.stderr: n['GCC itself crashed'] += 1; continue      # its own mistake, and nothing was built
                 if g.returncode: bad.append(('GCC ' + ' '.join(l for l in g.stderr.splitlines() if 'error' in l)[:200], src)); continue
                 for k in range(2):
                     try: o = subprocess.run([str(x), *'x' * k], capture_output=True, timeout=5, stdin=subprocess.DEVNULL)

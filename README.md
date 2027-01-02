@@ -113,7 +113,7 @@ GitHub runs them on Windows, Linux (x86-64 and ARM) and macOS (ARM) after every 
 
 ## Speed
 
-In eleven small programs `crust` is on average about 4% slower than plain C, and safe Rust about 5%: see [BENCH.md](BENCH.md).
+In eleven small programs `crust` is on average about 8% slower than plain C, and safe Rust about 7%: see [BENCH.md](BENCH.md).
 
 ## How it is made
 

@@ -22,7 +22,7 @@ def change(r, d):
     if k == 'K': d['K'] = r.choice([1, 2, 5, 60])
     elif k == 'order': d['order'] = 'm, n'
     elif k == 'when': d['when'] = d['when'][::-1]
-    elif k == 'members': m = d['members'][:]; r.shuffle(m); d['members'] = m if r.random() < .5 else m[:-1] + ['short extra;'] + m[-1:]
+    elif k == 'members': m = [x for x in d['members'] if x != 'short extra;']; r.shuffle(m); d['members'] = m if r.random() < .5 else m[:-1] + ['short extra;'] + m[-1:]
     elif k == 'stop': d['stop'] = '' if d['stop'] else '_Noreturn '
     elif k == 'owned': d['owned'] = ''
     else: d[k] = new[k]

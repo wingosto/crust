@@ -22,7 +22,7 @@ static const char USAGE[] =
     "    crust a.c --notes -o b.c                  a copy with the notes that crust guesses, to go on from\n"
     "    crust a.c b.c --notes -o folder           the same for several files and their headers\n";
 /* max-inline: the checks make a function look bigger than it is, and -O2 would leave small ones out of line; 30 is what -O3 has */
-/* ivopts: GCC 16.1 can delete a bounds check there, see prover/gcc_ivopts_bug.c. vrp: it takes (size_t)(5 - j) in a loop for always 5, when j is unsigned: attack_loops.py finds that */
+/* ivopts: GCC 16.1 can delete a bounds check there, see prover/gcc_ivopts_bug.c. vrp: it takes (size_t)(5 - j) in a loop for always 5, when j is unsigned: attack_loops.py finds that. Only -fdisable-tree-vrp1 and -vrp2 is faster but not enough: with the first run on, -O3 deletes the check of a[j] in  for (unsigned j = 0; j < n + s; j++)  */
 static const char *const SAFE[] = {"-fwrapv", "-fno-strict-aliasing", "-ftrivial-auto-var-init=zero", "-fno-delete-null-pointer-checks", "-fno-aggressive-loop-optimizations", "-fno-ivopts", "-fno-tree-vrp", "--param=max-inline-insns-auto=30", "-fsanitize=float-cast-overflow,bool", "-fsanitize-trap=float-cast-overflow,bool",
 #ifndef _WIN32
     "-fstack-clash-protection",
